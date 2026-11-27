@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Öltank</title>
+<style>
+  :root { --bg:#f4f4f4; --fg:#222; --card:#fff; --line:#999; --fill:#b5261e; --warn:#d98a00; --muted:#666; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#161616; --fg:#eee; --card:#222; --line:#666; --muted:#aaa; }
+  }
+  body { font-family: system-ui, sans-serif; background:var(--bg); color:var(--fg); margin:0; padding:16px; }
+  main { max-width:520px; margin:0 auto; }
+  .card { background:var(--card); border-radius:10px; padding:16px; margin-bottom:16px; }
+  .row { display:flex; gap:24px; align-items:flex-end; flex-wrap:wrap; }
+  .tank { width:140px; height:260px; border:3px solid var(--line); border-radius:12px; position:relative; overflow:hidden; }
+  .fill { position:absolute; bottom:0; width:100%; height:0; background:var(--fill); transition:height .6s; }
+  .big { font-size:2.4rem; font-weight:700; margin:0; }
+  .muted { color:var(--muted); font-size:.9rem; }
+  .err { color:#e03030; font-weight:600; }
+  label { display:block; margin:8px 0 2px; }
+  input { width:100%; box-sizing:border-box; padding:6px; font-size:1rem; }
+  button { margin-top:12px; padding:8px 14px; font-size:1rem; }
+  a { color:inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Füllstand Heizöl</h1>
+  <div class="card row">
+    <div class="tank"><div class="fill" id="fill"></div></div>
+    <div>
+      <p class="big"><span id="pct">–</span>&nbsp;%</p>
+      <p><span id="liters">–</span> / <span id="cap">–</span> l</p>
+      <p class="muted">Abstand: <span id="dist">–</span> mm</p>
+      <p class="muted">Stand: <span id="time">–</span></p>
+      <p id="status" class="err"></p>
+    </div>
+  </div>
+
+  <div class="card">
+    <b>Verlauf</b>
+    <span class="muted" style="float:right">
+      <a href="#" data-h="24">24 h</a> · <a href="#" data-h="168">7 Tage</a> · <a href="#" data-h="720">30 Tage</a>
+    </span>
+    <svg id="chart" viewBox="0 0 500 160" preserveAspectRatio="none" style="width:100%;height:160px;margin-top:8px"></svg>
+    <p class="muted" id="avg"></p>
+  </div>
+
+  <div class="card">
+    <a href="/measurements.csv" download>Messwerte herunterladen (CSV)</a>
+    <p class="muted">Firmware <span id="ver">–</span> · WLAN <span id="rssi">–</span> dBm · SD <span id="sd">–</span></p>
+  </div>
+
+  <details class="card">
+    <summary>Kalibrierung</summary>
+    <form id="cfg">
+      <label for="full">Abstand bei vollem Tank (mm)</label>
+      <input id="full" name="full" type="number" min="10" max="2000" step="1" required>
+      <label for="empty">Abstand bei leerem Tank (mm)</label>
+      <input id="empty" name="empty" type="number" min="10" max="2000" step="1" required>
+      <label for="capacity">Tankinhalt (l)</label>
+      <input id="capacity" name="capacity" type="number" min="1" step="1" required>
+      <button type="submit">Speichern</button>
+      <p id="cfgMsg" class="muted"></p>
+    </form>
+  </details>
+</main>
+<script>
+  const $ = id => document.getElementById(id);
+  let cfgLoaded = false;
+
+  async function refresh() {
+    try {
+      const r = await fetch('/api/status', { cache: 'no-store' });
+      const s = await r.json();
+      $('ver').textContent = s.version;
+      $('rssi').textContent = s.rssi;
+      $('sd').textContent = s.sd ? 'ok' : 'Fehler';
+      $('cap').textContent = s.capacity.toFixed(0);
+      $('time').textContent = s.time || 'keine Uhrzeit';
+      if (s.valid) {
+        $('pct').textContent = s.percent.toFixed(1);
+        $('liters').textContent = s.liters.toFixed(0);
+        $('dist').textContent = s.distance;
+        $('fill').style.height = s.percent + '%';
+        $('fill').style.background = s.percent < (s.warnPct || 10) ? 'var(--warn)' : 'var(--fill)';
+        $('status').textContent = '';
+      } else {
+        $('status').textContent = 'Sensorfehler – kein gültiger Messwert';
+      }
+      if (!cfgLoaded) {
+        $('full').value = s.distFull;
+        $('empty').value = s.distEmpty;
+        $('capacity').value = s.capacity;
+        cfgLoaded = true;
+      }
+    } catch (e) {
+      $('status').textContent = 'Keine Verbindung zum Gerät';
+    }
+  }
+
+  $('cfg').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const body = new URLSearchParams(new FormData(ev.target));
+    const r = await fetch('/api/config', { method: 'POST', body });
+    $('cfgMsg').textContent = r.ok ? 'Gespeichert.' : 'Fehler: ' + await r.text();
+    refresh();
+  });
+
+  // Verlauf aus /api/history: [[Unix-Zeit, Prozent, Liter], ...]
+  let hours = 168;
+  async function history() {
+    const el = $('chart');
+    try {
+      const h = await (await fetch('/api/history?hours=' + hours, { cache: 'no-store' })).json();
+      if (h.length < 2) { el.innerHTML = '<text x="8" y="80" fill="currentColor">Noch keine Verlaufsdaten</text>'; return; }
+      const t0 = h[0][0], t1 = h[h.length - 1][0] || t0 + 1;
+      const pts = h.map(p => ((p[0] - t0) / (t1 - t0) * 496 + 2).toFixed(1) + ',' + (156 - p[1] * 1.52).toFixed(1)).join(' ');
+      el.innerHTML = [25, 50, 75].map(y => '<line x1="0" x2="500" y1="' + (156 - y * 1.52) + '" y2="' + (156 - y * 1.52) +
+        '" stroke="var(--line)" stroke-width="0.5"/>').join('') +
+        '<polyline fill="none" stroke="var(--fill)" stroke-width="2" points="' + pts + '"/>';
+    } catch (e) { el.innerHTML = ''; }
+  }
+  document.querySelectorAll('[data-h]').forEach(a => a.addEventListener('click', ev => {
+    ev.preventDefault(); hours = +a.dataset.h; history();
+  }));
+
+  async function extra() {
+    try {
+      const s = await (await fetch('/api/status', { cache: 'no-store' })).json();
+      $('avg').textContent = s.avgPerDay > 0
+        ? 'Ø Verbrauch (7 Tage): ' + s.avgPerDay.toFixed(1) + ' l/Tag · reicht noch ca. ' + Math.round(s.liters / s.avgPerDay) + ' Tage'
+        : 'Verbrauch: noch zu wenig Verlaufsdaten';
+    } catch (e) {}
+  }
+
+  refresh();
+  history();
+  extra();
+  setInterval(refresh, 10000);
+  setInterval(history, 600000);
+  setInterval(extra, 600000);
+</script>
+</body>
+</html>
