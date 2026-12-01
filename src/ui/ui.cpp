@@ -34,7 +34,7 @@ lv_obj_t *blankObj = nullptr;
 lv_obj_t *tankBar, *tankWarnLine, *lblPct, *lblLiters, *lblOf, *chip, *chipLbl, *lblInfo;
 lv_obj_t *chart, *rangeBtns, *lblChartInfo;
 lv_chart_series_t *ser, *serFc;
-lv_obj_t *idlePct, *idleState, *idleClock;
+lv_obj_t *idlePct, *idleState, *idleClock, *idleInfo;
 lv_obj_t *kb;
 lv_obj_t *tabview, *settingsTab;
 lv_obj_t *saveBar;
@@ -669,7 +669,7 @@ void calEmpty(lv_event_t *) {
     calibrated(ok, taEmpty, settings::get().distEmptyMm, LV_SYMBOL_OK "  Aktueller Abstand = LEER");
 }
 
-void blinkTestCb(lv_event_t *) { power::blinkTest(10000); }
+void blinkTestCb(lv_event_t *) { power::warningPreview(10000); }
 void sleepCb(lv_event_t *) { power::sleepNow(); }
 
 lv_obj_t *slider(lv_obj_t *parent, lv_obj_t **lbl, int minV, int maxV) {
@@ -737,9 +737,9 @@ void buildSettings(lv_obj_t *tab) {
     slWarn = slider(c, &lblWarn, 1, 50);
     slCrit = slider(c, &lblCrit, 1, 50);
     slIdle = slider(c, &lblIdle, 1, 60);  // x10 s
-    swBlink = switchRow(c, "Display blinkt im Ruhemodus bei niedrigem Füllstand");
+    swBlink = switchRow(c, "Warnung im Ruhemodus anzeigen (statt schwarzem Bildschirm)");
     r = row(c);
-    button(r, "Blinktest (10 s)", blinkTestCb);
+    button(r, "Vorschau (10 s)", blinkTestCb);
     button(r, "Ruhemodus jetzt", sleepCb);
 
     c = card(tab, "Verlauf & Prognose");
@@ -924,7 +924,10 @@ void buildIdle() {
     idlePct = label(scrIdle, &font_num_128, C_TEXT, "");
     lv_obj_align(idlePct, LV_ALIGN_CENTER, 0, -60);
     idleState = label(scrIdle, &font_de_48, C_TEXT, "");
-    lv_obj_align(idleState, LV_ALIGN_CENTER, 0, 60);
+    lv_obj_align(idleState, LV_ALIGN_CENTER, 0, 40);
+    idleInfo = label(scrIdle, &font_de_28, C_TEXT, "");
+    lv_obj_set_style_text_align(idleInfo, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(idleInfo, LV_ALIGN_CENTER, 0, 120);
     idleClock = label(scrIdle, &font_de_28, C_MUTED, "");
     lv_obj_align(idleClock, LV_ALIGN_BOTTOM_MID, 0, -30);
 }
@@ -933,11 +936,30 @@ void updateIdle() {
     const Reading &r = level::current();
     LevelState st = level::state();
     setText(idlePct, r.valid ? fmtNum(r.pct, 0) + " %" : String("-- %"));
-    setTextColor(idlePct, stateColor(st));
+    lv_color_t col = st == LevelState::Ok ? C_OK : st == LevelState::Unknown ? C_MUTED : C_CRIT;  // Warnungen rot
+    setTextColor(idlePct, col);
     setText(idleState, stateLine(st));
-    setTextColor(idleState, stateColor(st));
-    lv_obj_align(idlePct, LV_ALIGN_CENTER, 0, -60);
-    lv_obj_align(idleState, LV_ALIGN_CENTER, 0, 60);
+    setTextColor(idleState, col);
+    // Restlaufzeit: Prognose (Gradtage) oder einfache Hochrechnung aus dem 7-Tage-Mittel
+    String info;
+    if (r.valid) {
+        const forecast::Result &f = forecast::current();
+        float avg = storage::avgPerDay(7);
+        int days = f.valid ? f.daysToEmpty : (avg > 0 ? (int)(r.liters / avg) : -1);
+        if (days > 0) info = "Reicht noch ca. " + String(days) + " Tage";
+        else if (f.valid && days < 0 && !f.critReached) info = "Reicht noch über 2 Jahre";
+        // Hinweis, solange die Schätzung auf wenigen Tagen beruht
+        size_t hc = storage::historyCount();
+        int dataDays = hc >= 2 ? (int)((storage::historyAt(hc - 1).t - storage::historyAt(0).t) / 86400) : 0;
+        if (info.length() && dataDays < 30)
+            info += "\n(Schätzung aus erst " + String(dataDays) + (dataDays == 1 ? " Tag" : " Tagen") + " Messdaten)";
+        else if (!info.length()) info = "Noch zu wenig Messdaten für eine Schätzung";
+    }
+    setText(idleInfo, info);
+    setTextColor(idleInfo, col);
+    lv_obj_align(idlePct, LV_ALIGN_CENTER, 0, -80);
+    lv_obj_align(idleState, LV_ALIGN_CENTER, 0, 40);
+    lv_obj_align(idleInfo, LV_ALIGN_CENTER, 0, 125);
 }
 
 void updateStatusBar() {

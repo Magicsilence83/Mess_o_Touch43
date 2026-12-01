@@ -3,10 +3,10 @@
 
 // Ruhemodus ersetzt Taster und LED aus V5:
 //  - Tippen auf das Display weckt es (der erste Tipp löst nichts aus).
-//  - Nach der eingestellten Zeit ohne Berührung geht die Beleuchtung aus.
-//  - Ist der Füllstand niedrig, blinkt das Display im Ruhemodus statt der LED:
-//    langsam unter der Warnschwelle, schnell unter der kritischen Schwelle,
-//    Doppelblitz bei Sensorfehler.
+//  - Nach der eingestellten Zeit ohne Berührung wird der Bildschirm schwarz (die Beleuchtung
+//    bleibt an, siehe power.cpp).
+//  - Bei Warnung, kritischem Stand oder Sensorfehler zeigt der Ruhemodus statt Schwarz
+//    dauerhaft eine rote Meldung mit Restprozent und geschätzten Tagen (kein Blinken).
 namespace power {
 enum class Mode { Active, Idle };
 
@@ -16,5 +16,5 @@ bool filterTouch(bool pressed);   // aus dem Touch-Treiber, true = an LVGL weite
 Mode mode();
 void wake();
 void sleepNow();
-void blinkTest(uint32_t ms);      // Vorschau des Blinkens aus den Einstellungen
+void warningPreview(uint32_t ms); // Vorschau der Warnanzeige aus den Einstellungen
 }

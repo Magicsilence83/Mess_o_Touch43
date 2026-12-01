@@ -7,9 +7,9 @@ ESP32-S3 mit 8 MB Flash und 8 MB PSRAM).
 Sie misst wie V6 den Heizölstand mit einem TOF10120-Lasersensor, protokolliert stündlich auf
 SD-Karte und stellt alles im Heimnetz als Webseite bereit. Statt des kleinen OLEDs gibt es eine
 große Touch-Oberfläche. **Taster und LED entfallen:** Tippen weckt das Display, und bei
-niedrigem Füllstand **blinkt das Display im Ruhemodus**.
+niedrigem Füllstand **zeigt der Ruhemodus eine rote Warnung** mit Restlaufzeit.
 
-| Übersicht | Warnung | Ruhemodus (blinkt) |
+| Übersicht | Warnung | Ruhemodus (Warnung) |
 |---|---|---|
 | ![Übersicht](docs/screenshots/uebersicht.png) | ![Warnung](docs/screenshots/uebersicht_warnung.png) | ![Ruhemodus](docs/screenshots/ruhemodus.png) |
 
@@ -63,7 +63,7 @@ niedrigem Füllstand **blinkt das Display im Ruhemodus**.
   ohne Internet ein Monatsprofil.
 - **Statusleiste** mit Datum/Uhrzeit, WLAN-Name und -Stärke, SD-Karte, Sensorzustand.
 - **Einstellungen am Touchscreen:** Kalibrierung (auch „aktueller Abstand = voll/leer“),
-  Warnschwellen, Ruhemodus-Zeit, Blinken an/aus, WLAN suchen und Passwort eingeben.
+  Warnschwellen, Ruhemodus-Zeit, Warnanzeige an/aus, WLAN suchen und Passwort eingeben.
 - **Ruhemodus statt Taster/LED** (Details in [Abschnitt 4](#4-bedienung-am-display)).
 - Webseite zusätzlich mit Verlaufsdiagramm und Verbrauchsangabe.
 
@@ -191,18 +191,20 @@ Alternativ über die Webseite unter *Kalibrierung* (wie bei V6).
 |---|---|---|
 | Anzeige einschalten | Taster drücken | aufs Display tippen |
 | Anzeige an nach Start/Bedienung | 30 s | einstellbar (10–600 s, Standard 30 s) |
-| Füllstand unter Warnschwelle (Standard 10 %) | LED blinkt langsam | Display blinkt langsam (0,5 s) |
-| Füllstand unter kritischer Schwelle (Standard 5 %) | LED blinkt schnell | Display blinkt schnell (0,25 s) |
-| Sensorfehler | LED aus | Display blitzt alle 2 s doppelt |
+| Füllstand unter Warnschwelle (Standard 10 %) | LED blinkt langsam | rote Meldung bleibt stehen |
+| Füllstand unter kritischer Schwelle (Standard 5 %) | LED blinkt schnell | rote Meldung bleibt stehen |
+| Sensorfehler | LED aus | rote Meldung „Sensorfehler“ bzw. „Sensor: kein Echo“ |
 
-- Im Ruhemodus wird der Bildschirm schwarz. Bei niedrigem Füllstand erscheint im Takt groß der
-  Füllstand mit „Füllstand niedrig“ bzw. „Bitte nachfüllen!“.
+- Im Ruhemodus wird der Bildschirm schwarz. Bei Warnung, kritischem Stand oder Sensorfehler
+  steht dort stattdessen dauerhaft in Rot der Restfüllstand, „Füllstand niedrig“ bzw. „Bitte
+  nachfüllen!“ und wie viele Tage das Öl noch reicht. Solange weniger als 30 Tage Messdaten
+  vorliegen, steht dabei, auf wie vielen Tagen die Schätzung beruht. Es blinkt nichts.
 - Die Hintergrundbeleuchtung bleibt dabei immer an. Jedes Einschalten der Beleuchtung lässt die
   Versorgung auf dem Board kurz einbrechen; das brachte den ESP32 zum Absturz, trennte den
   USB-Wandler (COM-Port) und ließ den TOF10120 hängen.
 - **Der erste Tipp weckt nur** das Display und löst keine Schaltfläche aus.
-- *Blinktest (10 s)* zeigt das Blinken zur Probe, *Ruhemodus jetzt* schaltet sofort ab.
-- Das Blinken lässt sich in den Einstellungen abschalten.
+- *Vorschau (10 s)* zeigt die Anzeige des Ruhemodus zur Probe, *Ruhemodus jetzt* schaltet sofort um.
+- Die Warnanzeige lässt sich in den Einstellungen abschalten (dann bleibt der Bildschirm schwarz).
 
 ### Einstellungen speichern
 Sobald am Display etwas geändert wird, erscheint unten eine Leiste **„Ungespeicherte Änderungen“**
@@ -239,7 +241,7 @@ die Oberfläche nicht. An Open-Meteo wird nur die Postleitzahl bzw. deren Koordi
 
 > Die Beleuchtung dieses Boards kann nur ein- und ausgeschaltet, aber nicht gedimmt werden
 > (sie hängt am IO-Expander, nicht an einem PWM-Pin). Weil schon das Einschalten die
-> Versorgung stört, bleibt sie an, und das Display „blinkt“ über den Bildinhalt.
+> Versorgung stört, bleibt sie an; „aus“ heißt schwarzer Bildschirm.
 
 ---
 
@@ -297,7 +299,7 @@ Einstellungen der Touch-Variante:
 | 4 | Warnschwelle (%) | 10 |
 | 5 | kritische Schwelle (%) | 5 |
 | 6 | Ruhemodus nach … Sekunden (10–600) | 30 |
-| 7 | Blinken im Ruhemodus (1 = an, 0 = aus) | 1 |
+| 7 | Warnanzeige im Ruhemodus (1 = an, 0 = schwarz) | 1 |
 | 8 | Diagramm in Litern (1) oder Prozent (0) | 0 |
 | 9 | Schwellen im Diagramm zeigen (1/0) | 1 |
 | 10 | Postleitzahl für die Wetterdaten (leer = nur Monatsprofil) | 38364 |
@@ -366,7 +368,7 @@ src/
     web.*                   Webserver und JSON-Schnittstelle
     ota.*                   Firmware-Update über WLAN (ArduinoOTA, Passwort aus wifi.txt)
     sysinfo.*               Neustart-Grund und Zähler (Abstürze erkennen)
-    power.*                 Ruhemodus, Aufwecken per Touch, Blinken
+    power.*                 Ruhemodus, Aufwecken per Touch, Warnanzeige
     forecast.*              Verbrauchsprognose (Gradtage, Wetterdaten, Monatsprofil)
   ui/
     ui.*                    komplette Touch-Oberfläche (LVGL)
@@ -392,7 +394,6 @@ muss nur `level.cpp` anfassen.
 
 | Ich möchte … | Datei | Stelle |
 |---|---|---|
-| andere Blinkgeschwindigkeit/-muster | `src/app/power.cpp` | `BLINK_CRIT`, `BLINK_WARN`, `BLINK_SENSOR` |
 | anderes Messintervall | `src/app/level.cpp` | `MEASURE_INTERVAL_MS` |
 | Prognose: Heizgrenze, Monatsprofil | `src/app/forecast.cpp` | `kdFromTemp()`, `PROFILE_KD` |
 | andere Postleitzahl | Display oder `config.csv` | Spalte 10 |
@@ -436,7 +437,7 @@ Firmware-Version in `src/app/settings.h` (`FW_VERSION`) bei Änderungen hochzäh
 | Controller | ESP8266 (NodeMCU) | ESP32-S3 (Waveshare 4.3") |
 | Anzeige | OLED 128×64 | Touch-LCD 800×480 |
 | Bedienung | Taster | Touch |
-| Warnung | LED | blinkendes Display im Ruhemodus |
+| Warnung | LED | rote Warnanzeige im Ruhemodus |
 | Kalibrierung | Webseite | Webseite **und** Touchscreen |
 | WLAN-Daten | nur `secrets.h` | `secrets.h` und/oder Touchscreen |
 | Warnschwellen | fest 10 % / 5 % | einstellbar, Standard 10 % / 5 % |

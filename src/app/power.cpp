@@ -7,38 +7,20 @@ namespace {
 power::Mode m = power::Mode::Active;
 uint32_t lastActivity = 0;
 bool swallowing = false;      // Finger liegt noch vom Aufwecken auf
-uint32_t lastToggle = 0;
-bool blinkOn = false;
-uint8_t step = 0;             // Position im Blinkmuster
-const uint16_t *activePattern = nullptr;
 uint32_t testUntil = 0;
-LevelState testState = LevelState::Critical;
 
 // Die Hintergrundbeleuchtung wird nach dem Start NIE mehr geschaltet: Jedes Einschalten zieht
 // so viel Strom, dass die Versorgung auf dem Board einbricht (Absturz des ESP32, USB-Wandler und
 // TOF10120 steigen aus). "Dunkel" heißt daher: schwarzer Bildschirm bei eingeschaltetem Licht.
-//
-// Blinkmuster: abwechselnd Dauer "an", Dauer "aus" in ms, 0 beendet das Muster.
-// V6-LED: 100 ms (kritisch) bzw. 500 ms (Warnung). Für ein großes, helles Display ist
-// 100 ms (5 Hz) unangenehm, daher 250 ms. Sensorfehler: Doppelblitz alle 2 s.
-constexpr uint16_t BLINK_CRIT[] = {250, 250, 0};
-constexpr uint16_t BLINK_WARN[] = {500, 500, 0};
-constexpr uint16_t BLINK_SENSOR[] = {150, 150, 150, 1550, 0};
-
-const uint16_t *patternFor(LevelState st) {
-    switch (st) {
-        case LevelState::Critical: return BLINK_CRIT;
-        case LevelState::Warn: return BLINK_WARN;
-        case LevelState::SensorError: return BLINK_SENSOR;
-        default: return nullptr;
-    }
+// Bei Warnung, kritischem Stand oder Sensorfehler zeigt der Ruhemodus statt Schwarz dauerhaft
+// (ohne Blinken) die rote Meldung mit Restprozent und geschätzten Tagen.
+bool showWarning(LevelState st) {
+    return st == LevelState::Warn || st == LevelState::Critical || st == LevelState::SensorError;
 }
 
 void enterIdle() {
     m = power::Mode::Idle;
     ui::showIdle(true);
-    blinkOn = false;
-    activePattern = nullptr;  // Blinkmuster beginnt von vorn
     ui::setBlank(true);
 }
 }  // namespace
@@ -69,7 +51,7 @@ void wake() {
 
 void sleepNow() { enterIdle(); }
 
-void blinkTest(uint32_t ms) {
+void warningPreview(uint32_t ms) {
     testUntil = millis() + ms;
     enterIdle();
 }
@@ -83,27 +65,11 @@ void loop() {
         if (s.idleTimeoutS > 0 && now - lastActivity > (uint32_t)s.idleTimeoutS * 1000) enterIdle();
         return;
     }
-
     bool testing = testUntil && (int32_t)(testUntil - now) > 0;
-    if (testUntil && !testing) {  // Blinktest vorbei -> zurück
+    if (testUntil && !testing) {  // Vorschau vorbei -> zurück
         wake();
         return;
     }
-    LevelState st = testing ? testState : level::state();
-    const uint16_t *pattern = (s.blinkInIdle || testing) ? patternFor(st) : nullptr;
-    if (pattern != activePattern) {  // Zustand hat sich geändert: Muster von vorn, dunkel beginnen
-        activePattern = pattern;
-        step = 1;
-        lastToggle = now;
-        if (blinkOn) { blinkOn = false; ui::setBlank(true); }
-    }
-    if (!pattern) return;
-    // gerader Index = Phase "an", ungerader = Phase "aus"; begonnen wird mit der ersten Pause
-    if (now - lastToggle < pattern[step]) return;
-    lastToggle = now;
-    step++;
-    if (pattern[step] == 0) step = 0;
-    blinkOn = (step % 2) == 0;
-    ui::setBlank(!blinkOn);
+    ui::setBlank(!(testing || (s.blinkInIdle && showWarning(level::state()))));
 }
 }  // namespace power

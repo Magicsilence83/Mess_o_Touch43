@@ -7,8 +7,10 @@ Jede Version bekommt in Git ein Tag mit demselben Namen (z. B. `T1.2`). Das Disp
 eingecheckten Änderungen gebaut wurde.
 
 ## T1.4 (01.12.2026)
-- Hintergrundbeleuchtung bleibt nach dem Start immer an. Ruhemodus = schwarzer Bildschirm,
-  Blinken über den Bildinhalt. Das Einschalten der Beleuchtung ließ die Versorgung auf dem Board
+- Hintergrundbeleuchtung bleibt nach dem Start immer an. Ruhemodus = schwarzer Bildschirm;
+  bei Warnung, kritischem Stand oder Sensorfehler steht dort dauerhaft eine rote Meldung mit
+  Restprozent und geschätzten Tagen (mit Hinweis, auf wie vielen Tagen Messdaten sie beruht).
+  Kein Blinken mehr. Das Einschalten der Beleuchtung ließ die Versorgung auf dem Board
   einbrechen (Abstürze beim Wecken, COM-Port-Abbrüche alle 2 s beim Blinken, hängender Sensor)
 - Fehlerbehandlung aus dem internen RAM, damit Abstürze eine Meldung ausgeben
 

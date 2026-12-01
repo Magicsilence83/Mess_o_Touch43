@@ -16,7 +16,7 @@ struct Settings {
     uint8_t warnPct = 10;         // V6: langsames LED-Blinken unter 10 %
     uint8_t critPct = 5;          // V6: schnelles LED-Blinken unter 5 %
     uint16_t idleTimeoutS = 30;   // V6: Display 30 s an
-    bool blinkInIdle = true;
+    bool blinkInIdle = true;      // Warnanzeige im Ruhemodus (früher Blinken; Name wegen NVS/config.csv beibehalten)
     // Verlauf und Prognose
     bool chartLiters = false;     // Diagramm-Achse in Litern statt Prozent
     bool chartThresholds = true;  // Warn- und kritische Schwelle als Linien im Diagramm
