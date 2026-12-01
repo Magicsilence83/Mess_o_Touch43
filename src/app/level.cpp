@@ -1,5 +1,7 @@
 #include "level.h"
+#include <Wire.h>
 #include "settings.h"
+#include "../board/board.h"
 #include "../sensor/TOF10120.h"
 
 // Messung wie V6: Median aus 5 Einzelmessungen im Abstand von 20 ms, alle 5 s.
@@ -10,21 +12,25 @@ constexpr uint32_t MEASURE_INTERVAL_MS = 5000;
 constexpr uint32_t SAMPLE_GAP_MS = 20;
 constexpr uint8_t SAMPLES = 5;
 constexpr uint32_t SENSOR_PROBE_MS = 30000;
+constexpr uint8_t NO_ECHO_RECOVER_CYCLES = 6;  // 6 Zyklen = 30 s nur "kein Echo": Bus zurücksetzen
 
 Reading r;
 uint32_t lastMeasure = 0;
 bool found = false;
 bool everMeasured = false;
+bool noEcho = false;          // letzter Zyklus: Sensor antwortet, sieht aber kein Ziel
+uint8_t noEchoCycles = 0;
+uint16_t lastLogged = 0;
 
 // laufender Messzyklus
 bool running = false;
-uint8_t taken = 0, good = 0;
+uint8_t taken = 0, good = 0, echoless = 0;
 uint16_t samples[SAMPLES];
 uint32_t nextSample = 0;
 
 void startCycle() {
     running = true;
-    taken = good = 0;
+    taken = good = echoless = 0;
     nextSample = lastMeasure = millis();
 }
 
@@ -39,15 +45,47 @@ void applyDistance(uint16_t d) {
     r.updatedMs = millis();
 }
 
+// Ein hängender TOF10120 liefert dauerhaft seinen Maximalwert. Ein Neustart des Sensors ist
+// nicht möglich (Versorgung fest am Board), aber ein blockierter I2C-Bus lässt sich mit neun
+// Takten auf SCL freigeben. Danach wird der Bus neu gestartet und der Sensor neu angemeldet.
+void recoverBus() {
+    Serial.println("[TOF] Sensor liefert nur \"kein Echo\", setze I2C-Bus zurück und melde ihn neu an");
+    Wire.end();
+    pinMode(PIN_I2C_SDA, INPUT_PULLUP);
+    pinMode(PIN_I2C_SCL, OUTPUT_OPEN_DRAIN);
+    for (int i = 0; i < 9; i++) {
+        digitalWrite(PIN_I2C_SCL, LOW);
+        delayMicroseconds(5);
+        digitalWrite(PIN_I2C_SCL, HIGH);
+        delayMicroseconds(5);
+    }
+    Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, I2C_FREQ_HZ);
+    found = initTOF10120();
+}
+
 void finishCycle() {
     running = false;
     everMeasured = true;
     if (good == 0 || good * 2 < SAMPLES) {  // weniger als die Hälfte gültig
-        if (r.valid) Serial.println("[TOF] Sensorfehler: kein gültiger Messwert");
+        bool wasNoEcho = noEcho;
+        noEcho = echoless * 2 >= SAMPLES;
+        if (noEcho) {
+            if (!wasNoEcho) Serial.printf("[TOF] kein Echo (Messwert ab %u mm), Sensorfehler\n", settings::get().noEchoMm);
+            if (++noEchoCycles >= NO_ECHO_RECOVER_CYCLES) {
+                noEchoCycles = 0;
+                recoverBus();
+            }
+        } else if (r.valid) {
+            Serial.println("[TOF] Sensorfehler: kein gültiger Messwert");
+        }
         r.valid = false;
-        if (good == 0) found = false;  // antwortet gar nicht mehr: nur noch alle 30 s nachsehen
+        lastLogged = 0;
+        if (good == 0 && echoless == 0) found = false;  // antwortet gar nicht mehr: nur noch alle 30 s nachsehen
         return;
     }
+    if (noEcho) Serial.println("[TOF] Sensor misst wieder");
+    noEcho = false;
+    noEchoCycles = 0;
     // Insertion-Sort, dann Median
     for (uint8_t i = 1; i < good; i++) {
         uint16_t key = samples[i];
@@ -58,7 +96,13 @@ void finishCycle() {
         }
         samples[j + 1] = key;
     }
-    applyDistance(samples[good / 2]);
+    uint16_t d = samples[good / 2];
+    // Messwerte ins Log, aber nur bei Änderung um mehr als 5 mm (sonst alle 5 s eine Zeile)
+    if (abs((int)d - (int)lastLogged) > 5) {
+        lastLogged = d;
+        Serial.printf("[TOF] Abstand %u mm (%u von %u Messungen gültig)\n", d, good, SAMPLES);
+    }
+    applyDistance(d);
 }
 }  // namespace
 
@@ -94,7 +138,10 @@ void loop() {
     }
     if ((int32_t)(now - nextSample) < 0) return;
     uint16_t v;
-    if (readTOF10120(v)) samples[good++] = v;
+    if (readTOF10120(v)) {
+        if (v >= settings::get().noEchoMm) echoless++;  // TOF10120 sieht kein Ziel
+        else samples[good++] = v;
+    }
     taken++;
     nextSample = now + SAMPLE_GAP_MS;
     if (taken >= SAMPLES) finishCycle();
@@ -102,6 +149,7 @@ void loop() {
 
 const Reading &current() { return r; }
 bool sensorFound() { return found; }
+bool noEchoNow() { return noEcho; }
 
 LevelState state() {
     if (!r.valid) return everMeasured ? LevelState::SensorError : LevelState::Unknown;
@@ -116,7 +164,7 @@ const char *stateText(LevelState st) {
         case LevelState::Ok: return "Füllstand OK";
         case LevelState::Warn: return "Füllstand niedrig";
         case LevelState::Critical: return "Bitte nachfüllen!";
-        case LevelState::SensorError: return "Sensorfehler";
+        case LevelState::SensorError: return noEcho ? "Sensor: kein Echo" : "Sensorfehler";
         default: return "Warte auf Messung…";
     }
 }

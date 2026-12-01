@@ -299,9 +299,10 @@ Einstellungen der Touch-Variante:
 | 8 | Diagramm in Litern (1) oder Prozent (0) | 0 |
 | 9 | Schwellen im Diagramm zeigen (1/0) | 1 |
 | 10 | Postleitzahl für die Wetterdaten (leer = nur Monatsprofil) | 38364 |
+| 11 | Messwerte ab … mm gelten als „kein Echo“ (500–2000) | 1990 |
 
 ```
-400.0,1200.0,4400.0,10,5,30,1,0,1,38364
+400.0,1200.0,4400.0,10,5,30,1,0,1,38364,1990
 ```
 Fehlende Spalten (z. B. eine V6-Datei mit drei oder eine V5-Datei mit zwei Werten) behalten
 ihren bisherigen Wert; beim nächsten Speichern wird die Datei vollständig geschrieben.
@@ -410,6 +411,7 @@ Firmware-Version in `src/app/settings.h` (`FW_VERSION`) bei Änderungen hochzäh
 
 | Anzeige / Meldung | Ursache und Abhilfe |
 |---|---|
+| „Sensor: kein Echo“ | Der Sensor antwortet, sieht aber kein Ziel (meldet ca. 2000 mm): Schutzfolie, schräge, dunkle oder glänzende Fläche, Abstand zu groß. Nach 30 s setzt die Firmware den I2C-Bus zurück. Hilft das nicht, hängt der Sensor selbst: Board ausschalten, Sensor ab- und wieder anstecken. Grenze unter *Tank & Kalibrierung* („Kein Echo ab“) |
 | Statusleiste: Auge rot, „Sensorfehler“ | TOF10120 nicht angeschlossen, SDA/SCL vertauscht oder Abstand außerhalb 10–2000 mm |
 | Statusleiste: SD-Symbol rot | keine Karte oder nicht FAT32 formatiert; Messwerte werden dann nicht gespeichert |
 | „Uhrzeit wird gesucht…“ | kein WLAN oder kein Internet; ohne Uhrzeit wird nichts protokolliert |

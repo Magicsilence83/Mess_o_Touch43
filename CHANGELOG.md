@@ -6,6 +6,13 @@ Jede Version bekommt in Git ein Tag mit demselben Namen (z. B. `T1.2`). Das Disp
 `T1.2 (6b2d2e7, 01.12.2026)`. Ein `+` hinter dem Git-Stand bedeutet, dass mit nicht
 eingecheckten Änderungen gebaut wurde.
 
+## T1.3 (01.12.2026)
+- Sensor: Messwerte ab einer einstellbaren Grenze (Standard 1990 mm) gelten als „kein Echo“.
+  Das Display zeigt dann „Sensor: kein Echo“ statt 0 % und Nachfüll-Alarm. Einstellbar unter
+  *Einstellungen → Tank & Kalibrierung* und in `config.csv` (Spalte 11)
+- Liefert der Sensor 30 s lang nur „kein Echo“, wird der I2C-Bus zurückgesetzt und der Sensor neu angemeldet
+- Gemessene Abstände stehen im seriellen Log (bei Änderung um mehr als 5 mm)
+
 ## T1.2 (01.12.2026)
 - Update über WLAN: Webseite `/update` und Upload aus VS Code (Passwort in `wifi.txt`, Zeile `OTA;…`)
 - Außentemperatur in der Statusleiste, Tiefst-/Höchstwert in der Prognose-Karte, Wetter stündlich

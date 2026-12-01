@@ -18,6 +18,7 @@ void loop();                 // misst alle 5 s (wie V6), eine Einzelmessung pro 
 void measureNow();           // nach neuer Kalibrierung: sofort umrechnen und neu messen (blockiert nicht)
 const Reading &current();
 bool sensorFound();
+bool noEchoNow();            // Sensor antwortet, meldet aber nur "kein Echo" (Grenze in den Einstellungen)
 LevelState state();
 const char *stateText(LevelState st);
 // Kalibrierung über den Touchscreen: aktuellen Abstand als voll/leer übernehmen

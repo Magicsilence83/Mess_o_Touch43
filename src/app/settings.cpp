@@ -14,7 +14,7 @@ Settings &get() { return s; }
 uint32_t revision() { return rev; }
 
 bool tankValid(const Settings &c) {
-    return c.distFullMm >= TOF10120_MIN_MM && c.distEmptyMm <= TOF10120_MAX_MM &&
+    return c.distFullMm >= TOF10120_MIN_MM && c.distEmptyMm <= TOF10120_MAX_MM && c.distEmptyMm < c.noEchoMm &&
            c.distEmptyMm - c.distFullMm >= 50 && c.capacityL >= 1 && c.capacityL <= CAPACITY_MAX_L;
 }
 
@@ -39,6 +39,16 @@ bool parseConfigLine(const char *line, Settings &c) {
         // 10. Spalte leer = keine Wetterdaten, nur Monatsprofil
         strlcpy(c.plz, n >= 10 && strlen(plz) == 5 ? plz : "", sizeof(c.plz));
     }
+    // 11. Spalte "kein Echo ab mm" einzeln suchen, weil die PLZ davor leer sein darf
+    const char *p = line;
+    for (int col = 1; col < 11 && p; col++) {
+        p = strchr(p, ',');
+        if (p) p++;
+    }
+    if (p) {
+        int ne = atoi(p);
+        if (ne > 0) c.noEchoMm = constrain(ne, (int)NO_ECHO_MIN, (int)NO_ECHO_MAX);
+    }
     return true;
 }
 
@@ -54,6 +64,7 @@ void load() {
     s.chartLiters = prefs.getBool("cliters", s.chartLiters);
     s.chartThresholds = prefs.getBool("cthresh", s.chartThresholds);
     if (prefs.isKey("plz")) prefs.getString("plz", s.plz, sizeof(s.plz));
+    s.noEchoMm = constrain(prefs.getUShort("noecho", s.noEchoMm), NO_ECHO_MIN, NO_ECHO_MAX);
     prefs.end();
 
     char line[128];
@@ -72,6 +83,7 @@ void load() {
         s.distFullMm = d.distFullMm;
         s.distEmptyMm = d.distEmptyMm;
         s.capacityL = d.capacityL;
+        if (!tankValid(s)) s.noEchoMm = d.noEchoMm;  // Grenze lag unter dem Abstand "leer"
     }
 }
 
@@ -87,10 +99,11 @@ void save() {
     prefs.putBool("cliters", s.chartLiters);
     prefs.putBool("cthresh", s.chartThresholds);
     prefs.putString("plz", s.plz);
+    prefs.putUShort("noecho", s.noEchoMm);
     prefs.end();
     char line[128];
-    snprintf(line, sizeof(line), "%.1f,%.1f,%.1f,%u,%u,%u,%d,%d,%d,%s\n", s.distFullMm, s.distEmptyMm, s.capacityL,
-             s.warnPct, s.critPct, s.idleTimeoutS, s.blinkInIdle, s.chartLiters, s.chartThresholds, s.plz);
+    snprintf(line, sizeof(line), "%.1f,%.1f,%.1f,%u,%u,%u,%d,%d,%d,%s,%u\n", s.distFullMm, s.distEmptyMm, s.capacityL,
+             s.warnPct, s.critPct, s.idleTimeoutS, s.blinkInIdle, s.chartLiters, s.chartThresholds, s.plz, s.noEchoMm);
     storage::writeConfigLine(line);
     rev++;
 }

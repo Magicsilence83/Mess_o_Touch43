@@ -37,7 +37,7 @@ lv_obj_t *idlePct, *idleState, *idleClock;
 lv_obj_t *kb;
 lv_obj_t *tabview, *settingsTab;
 lv_obj_t *saveBar;
-lv_obj_t *taTank, *taFull, *taEmpty, *slWarn, *slCrit, *slIdle, *lblWarn, *lblCrit, *lblIdle, *swBlink;
+lv_obj_t *taTank, *taFull, *taEmpty, *taNoEcho, *slWarn, *slCrit, *slIdle, *lblWarn, *lblCrit, *lblIdle, *swBlink;
 lv_obj_t *swChartLiters, *swChartThresh, *taPlz, *lblForecast;
 lv_obj_t *wifiList, *lblSysInfo;
 lv_obj_t *wifiModal = nullptr, *scanList, *taSsid, *taPass, *lblScan;
@@ -203,7 +203,7 @@ void taEvent(lv_event_t *e) {
         }
     } else if (code == LV_EVENT_DEFOCUSED) {
         kbHide();
-    } else if (code == LV_EVENT_VALUE_CHANGED && (ta == taTank || ta == taFull || ta == taEmpty)) {
+    } else if (code == LV_EVENT_VALUE_CHANGED && (ta == taTank || ta == taFull || ta == taEmpty || ta == taNoEcho)) {
         markDirty(DIRTY_TANK);
     } else if (code == LV_EVENT_VALUE_CHANGED && ta == taPlz) {
         markDirty(DIRTY_DISPLAY);
@@ -545,6 +545,7 @@ void loadTankFields() {
     lv_textarea_set_text(taTank, String((int)s.capacityL).c_str());
     lv_textarea_set_text(taFull, String((int)s.distFullMm).c_str());
     lv_textarea_set_text(taEmpty, String((int)s.distEmptyMm).c_str());
+    lv_textarea_set_text(taNoEcho, String(s.noEchoMm).c_str());
     loadingFields = false;
 }
 
@@ -594,9 +595,15 @@ void saveSettings(lv_event_t *) {
         c.capacityL = atoi(lv_textarea_get_text(taTank));
         c.distFullMm = atoi(lv_textarea_get_text(taFull));
         c.distEmptyMm = atoi(lv_textarea_get_text(taEmpty));
+        int ne = atoi(lv_textarea_get_text(taNoEcho));
+        if (ne < settings::NO_ECHO_MIN || ne > settings::NO_ECHO_MAX) {
+            toast(LV_SYMBOL_WARNING "  \"Kein Echo ab\": 500 bis 2000 mm");
+            return;
+        }
+        c.noEchoMm = ne;
     }
     if (!settings::tankValid(c)) {
-        toast(LV_SYMBOL_WARNING "  Ungültig: \"leer\" mind. 50 mm größer als \"voll\", Tank 1–100.000 l");
+        toast(LV_SYMBOL_WARNING "  Ungültig: \"leer\" mind. 50 mm größer als \"voll\" und kleiner als \"kein Echo\", Tank 1–100.000 l");
         return;
     }
     const char *plz = lv_textarea_get_text(taPlz);
@@ -715,10 +722,15 @@ void buildSettings(lv_obj_t *tab) {
     lv_textarea_set_max_length(taTank, 6);  // bis 100.000 l
     taFull = labeledField(c, "Abstand bei VOLL (mm)", true);
     taEmpty = labeledField(c, "Abstand bei LEER (mm)", true);
+    taNoEcho = labeledField(c, "Kein Echo ab (mm)", true);
     lv_obj_t *r = row(c);
     button(r, "Jetzt = VOLL", calFull);
     button(r, "Jetzt = LEER", calEmpty);
-    label(c, &font_de_16, C_MUTED, "Abstand Sensor bis Öloberfläche. \"Jetzt = …\" übernimmt den aktuellen Messwert.");
+    lv_obj_t *calHint = label(c, &font_de_16, C_MUTED,
+                              "Abstand Sensor bis Öloberfläche. \"Jetzt = …\" übernimmt den aktuellen Messwert.\n"
+                              "Ab \"Kein Echo\" gilt ein Messwert als ungültig (Sensor sieht nichts, meldet ca. 2000 mm).");
+    lv_obj_set_width(calHint, lv_pct(100));
+    lv_label_set_long_mode(calHint, LV_LABEL_LONG_WRAP);
 
     c = card(tab, "Warnung & Ruhemodus");
     slWarn = slider(c, &lblWarn, 1, 50);
