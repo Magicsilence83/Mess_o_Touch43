@@ -4,6 +4,8 @@
 #include <Preferences.h>
 #include <esp_sntp.h>
 #include "settings.h"
+#include "storage.h"
+#include "../board/board.h"
 #if __has_include("secrets.h")
 #include "secrets.h"
 #endif
@@ -54,6 +56,53 @@ void loadNets() {
 #endif
 }
 
+// Netz eintragen oder Passwort aktualisieren. Ist die Liste voll, fällt das älteste heraus.
+// Rückgabe: Index des Netzes; changed = true, wenn sich etwas geändert hat.
+int upsertNet(const String &ssid, const String &pass, bool &changed) {
+    for (int i = 0; i < netCount; i++) {
+        if (nets[i].ssid == ssid) {
+            if (nets[i].pass != pass) {
+                nets[i].pass = pass;
+                changed = true;
+            }
+            return i;
+        }
+    }
+    if (netCount >= net::MAX_NETWORKS) {
+        for (int i = 1; i < netCount; i++) nets[i - 1] = nets[i];
+        netCount--;
+    }
+    nets[netCount] = {ssid, pass};
+    changed = true;
+    return netCount++;
+}
+
+// wifi.txt auf der SD-Karte: eine Zeile pro Netz "SSID;Passwort", Zeilen mit # sind Kommentare.
+// Wird bei jedem Start gelesen; so lässt sich ein geändertes Passwort ohne Flashen eintragen.
+void loadWifiTxt() {
+    if (!storage::sdOk()) return;
+    FILE *f = fopen(SD_MOUNT_POINT "/wifi.txt", "r");
+    if (!f) return;
+    char line[160];
+    bool changed = false;
+    int n = 0;
+    while (fgets(line, sizeof(line), f)) {
+        String l(line);
+        l.trim();
+        if (l.isEmpty() || l.startsWith("#")) continue;
+        int sep = l.indexOf(';');
+        if (sep <= 0) continue;
+        String ssid = l.substring(0, sep), pass = l.substring(sep + 1);
+        ssid.trim();
+        if (ssid.isEmpty() || ssid.length() > 32 || pass.length() > 63) continue;
+        upsertNet(ssid, pass, changed);
+        n++;
+    }
+    fclose(f);
+    Serial.printf("[WLAN] wifi.txt: %d Netz(e) gelesen%s\n", n, changed ? ", übernommen" : ", keine Änderung");
+    if (changed) saveNets();
+}
+
 void tryNext() {
     if (netCount == 0) return;
     tryIndex %= netCount;
@@ -68,6 +117,7 @@ void tryNext() {
 namespace net {
 void begin() {
     loadNets();
+    loadWifiTxt();
     WiFi.mode(WIFI_STA);
     WiFi.setHostname(HOSTNAME);
     WiFi.setAutoReconnect(true);
@@ -101,17 +151,8 @@ int networkCount() { return netCount; }
 String networkSsid(int i) { return i >= 0 && i < netCount ? nets[i].ssid : String(); }
 
 void addNetwork(const String &s, const String &p) {
-    int idx = -1;
-    for (int i = 0; i < netCount; i++)
-        if (nets[i].ssid == s) idx = i;
-    if (idx < 0) {
-        if (netCount >= MAX_NETWORKS) {  // ältesten verdrängen
-            for (int i = 1; i < netCount; i++) nets[i - 1] = nets[i];
-            netCount--;
-        }
-        idx = netCount++;
-    }
-    nets[idx] = {s, p};
+    bool changed = false;
+    int idx = upsertNet(s, p, changed);
     saveNets();
     tryIndex = idx;
     tryNext();

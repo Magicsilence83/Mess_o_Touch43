@@ -113,6 +113,8 @@ Die übrigen Pins (Display, SD-Karte) sind fest auf dem Board verdrahtet und ste
 - Entweder `include/secrets.example.h` nach `include/secrets.h` kopieren und die Netzwerke
   eintragen. Das Format ist dasselbe wie in V6, **deine V6-`secrets.h` kann also direkt kopiert
   werden**. Die Datei wird nicht ins Repository hochgeladen.
+- Oder eine Datei **`wifi.txt`** auf die SD-Karte legen (siehe [Abschnitt 6](#6-dateien-auf-der-sd-karte)).
+  Ein geändertes Passwort trägst du dort ein und startest das Gerät neu, ohne neu zu flashen.
 - Oder später am Touchscreen unter *Einstellungen → WLAN → Netzwerk hinzufügen*.
 
 Die Netzwerke landen im internen Speicher (NVS) und bleiben auch nach einem Firmware-Update
@@ -282,6 +284,18 @@ Datum,Messwert,Prozentwert,Restmenge
 2026-11-27 14:00,812,48.5,2134
 ```
 Beim Start werden die letzten 90 Tage für das Diagramm eingelesen.
+
+**wifi.txt** (optional) – WLAN-Zugangsdaten, eine Zeile pro Netz im Format `SSID;Passwort`
+(bis zu 5 Netze, Zeilen mit `#` werden ignoriert):
+```
+# Heimnetz
+FRITZ!Box 7590 XY;MeinGeheimesPasswort
+Keller-Repeater;NochEinPasswort
+```
+Die Datei wird bei jedem Start gelesen: Neue Netze kommen dazu, bei bekannten Netzen wird das
+Passwort aktualisiert. Sie bleibt auf der Karte, damit du sie bei einem neuen Passwort einfach
+ändern kannst. Achtung: Das Passwort steht dort im Klartext. Ein Netz, das am Display gelöscht
+wurde, aber noch in `wifi.txt` steht, ist nach dem nächsten Start wieder da.
 
 **index.html** (optional) – ersetzt die eingebaute Webseite.
 
