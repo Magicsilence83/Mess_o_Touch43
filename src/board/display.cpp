@@ -13,7 +13,6 @@ lv_disp_draw_buf_t drawBuf;
 lv_disp_drv_t dispDrv;
 lv_indev_drv_t indevDrv;
 constexpr int DRAW_BUF_LINES = 40;
-constexpr uint32_t RESYNC_MS = 500;  // spätestens nach 0,5 s ist ein Bildversatz wieder weg
 
 void flushCb(lv_disp_drv_t *drv, const lv_area_t *a, lv_color_t *px) {
     esp_lcd_panel_draw_bitmap(panel, a->x1, a->y1, a->x2 + 1, a->y2 + 1, px);
@@ -38,13 +37,11 @@ bool begin() {
     cfg.data_width = 16;
     cfg.bits_per_pixel = 16;
     cfg.num_fbs = 1;
-    // Kein Bounce-Buffer: Dessen Interrupt kopiert Pixel aus dem PSRAM. Während eines
-    // Flash-Schreibvorgangs (NVS, Einstellungen speichern) ist der Cache und damit das PSRAM
-    // abgeschaltet, und der vorkompilierte Arduino-Core ist dafür nicht ausgelegt
-    // (CONFIG_LCD_RGB_ISR_IRAM_SAFE fehlt) -> Absturz "Cache disabled but cached memory region
-    // accessed" und Boot-Schleife. Ohne Bounce-Buffer liest der DMA direkt aus dem PSRAM;
-    // beim Schreiben in den Flash kann das Bild höchstens kurz zucken.
-    cfg.bounce_buffer_size_px = 0;
+    // Bounce-Buffer wie im Waveshare-Beispiel: Der DMA liest aus schnellem internem RAM,
+    // das Bild verrutscht nicht mehr. Voraussetzung ist XIP aus dem PSRAM (custom_sdkconfig in
+    // platformio.ini); ohne diese Einstellung stürzt das Board beim Schreiben in den Flash ab
+    // ("Cache disabled but cached memory region accessed").
+    cfg.bounce_buffer_size_px = 10 * LCD_H_RES;
     cfg.dma_burst_size = 64;
     cfg.clk_src = LCD_CLK_SRC_DEFAULT;
     cfg.disp_gpio_num = -1;
@@ -102,14 +99,5 @@ bool begin() {
 
 void loop() {
     lv_timer_handler();
-    // Ohne Bounce-Buffer kann der DMA bei hoher PSRAM-Last (WLAN, Neuzeichnen, Flash schreiben)
-    // kurz zu spät kommen; das Bild verrutscht dann dauerhaft um einige Pixel. Ein Neustart der
-    // Übertragung (wird erst beim nächsten VSYNC ausgeführt) richtet es wieder aus.
-    // Empfehlung von Espressif für diesen Fall: esp_lcd_rgb_panel_restart().
-    static uint32_t lastResync = 0;
-    if (panel && millis() - lastResync >= RESYNC_MS) {
-        lastResync = millis();
-        esp_lcd_rgb_panel_restart(panel);
-    }
 }
 }  // namespace display

@@ -302,11 +302,14 @@ namespace forecast {
 void begin() {
     Preferences p;
     p.begin("fc", false);  // schreibbar öffnen: legt den Namensraum beim ersten Start an
-    storedK = p.getFloat("k", 0);
-    p.getString("plz", loc.plz, sizeof(loc.plz));
-    loc.lat = p.getFloat("lat", 0);
-    loc.lon = p.getFloat("lon", 0);
-    p.getString("name", loc.name, sizeof(loc.name));
+    // isKey: beim ersten Start gibt es die Werte noch nicht (sonst Fehlermeldungen im Log)
+    if (p.isKey("k")) storedK = p.getFloat("k", 0);
+    if (p.isKey("plz")) {
+        p.getString("plz", loc.plz, sizeof(loc.plz));
+        loc.lat = p.getFloat("lat", 0);
+        loc.lon = p.getFloat("lon", 0);
+        p.getString("name", loc.name, sizeof(loc.name));
+    }
     p.end();
 }
 
