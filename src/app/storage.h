@@ -14,11 +14,11 @@ bool begin();                  // SD-Karte mounten, Verlauf laden
 bool sdOk();
 uint64_t sdFreeBytes();
 
-// config.csv: "voll,leer[,Tankinhalt]" (V6-Format, alte V5-Dateien mit zwei Werten werden gelesen)
-bool readConfigCsv(float &full, float &empty, float &capacity);
-void writeConfigCsv(float full, float empty, float capacity);
+// config.csv: erste Zeile lesen bzw. Datei mit einer Zeile überschreiben (Format siehe settings.h)
+bool readConfigLine(char *buf, size_t len);
+void writeConfigLine(const char *line);
 
-void loop();                   // Protokollierung wie V6: erster Eintrag sobald NTP-Zeit da ist, dann stündlich
+void loop();                   // ein Eintrag pro Stunde zur vollen Stunde; fehlt er nach einem Neustart, sofort
 
 // Verlauf im RAM (PSRAM), neueste zuletzt
 size_t historyCount();

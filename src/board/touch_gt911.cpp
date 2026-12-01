@@ -7,6 +7,7 @@ namespace {
 uint8_t addr = 0;
 uint16_t maxX = LCD_H_RES, maxY = LCD_V_RES;
 bool lastPressed = false;
+uint8_t errors = 0;  // aufeinanderfolgende Lesefehler
 uint16_t lastX = 0, lastY = 0;
 
 bool writeReg(uint16_t reg, const uint8_t *data, size_t len) {
@@ -63,8 +64,14 @@ uint8_t address() { return addr; }
 bool read(uint16_t &x, uint16_t &y) {
     if (!addr) return false;
     uint8_t status = 0;
-    if (!readReg(0x814E, &status, 1)) return false;
-    if (!(status & 0x80)) {  // noch keine neuen Daten: letzten Zustand halten
+    // Lesefehler (z. B. Störung auf dem mit dem TOF10120 geteilten Bus) oder noch keine
+    // neuen Daten: letzten Zustand halten, sonst bricht eine Wischgeste ab und springt nach (0,0)
+    // Nach mehreren Fehlern in Folge (~100 ms) gilt der Finger als losgelassen, damit ein
+    // dauerhaft gestörter Bus keine endlose Berührung erzeugt.
+    bool ok = readReg(0x814E, &status, 1);
+    errors = ok ? 0 : min<uint8_t>(errors + 1, 255);
+    if (errors > 5) lastPressed = false;
+    if (!ok || !(status & 0x80)) {
         x = lastX; y = lastY;
         return lastPressed;
     }
@@ -90,6 +97,9 @@ bool read(uint16_t &x, uint16_t &y) {
             x = min<uint32_t>(rx, LCD_H_RES - 1);
             y = min<uint32_t>(ry, LCD_V_RES - 1);
             pressed = true;
+        } else {
+            x = lastX; y = lastY;
+            pressed = lastPressed;  // Lesefehler: Zustand halten
         }
     }
     uint8_t zero = 0;

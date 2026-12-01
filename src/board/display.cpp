@@ -37,7 +37,12 @@ bool begin() {
     cfg.data_width = 16;
     cfg.bits_per_pixel = 16;
     cfg.num_fbs = 1;
+    // Bounce-Buffer wie im Waveshare-Beispiel: Der DMA liest aus schnellem internem RAM,
+    // das Bild verrutscht nicht mehr. Voraussetzung ist XIP aus dem PSRAM (custom_sdkconfig in
+    // platformio.ini); ohne diese Einstellung stürzt das Board beim Schreiben in den Flash ab
+    // ("Cache disabled but cached memory region accessed").
     cfg.bounce_buffer_size_px = 10 * LCD_H_RES;
+    cfg.dma_burst_size = 64;
     cfg.clk_src = LCD_CLK_SRC_DEFAULT;
     cfg.disp_gpio_num = -1;
     cfg.pclk_gpio_num = PIN_LCD_PCLK;
@@ -92,5 +97,7 @@ bool begin() {
     return true;
 }
 
-void loop() { lv_timer_handler(); }
+void loop() {
+    lv_timer_handler();
+}
 }  // namespace display

@@ -16,7 +16,7 @@
 // ---- RGB-Panel ----
 #define LCD_H_RES 800
 #define LCD_V_RES 480
-#define LCD_PCLK_HZ (16 * 1000 * 1000)  // Waveshare-Demo nutzt 30 MHz; 16 MHz + Bounce-Buffer ist mit WLAN stabiler
+#define LCD_PCLK_HZ (16 * 1000 * 1000)  // Waveshare-Demo nutzt 30 MHz; 16 MHz ist ohne Bounce-Buffer mit WLAN stabiler
 #define PIN_LCD_HSYNC 46
 #define PIN_LCD_VSYNC 3
 #define PIN_LCD_DE 5

@@ -12,7 +12,6 @@ namespace {
 constexpr size_t HISTORY_MAX = 24 * 90;  // 90 Tage Stundenwerte
 constexpr const char *MEAS_FILE = SD_MOUNT_POINT "/measurements.csv";
 constexpr const char *CONF_FILE = SD_MOUNT_POINT "/config.csv";
-constexpr uint32_t LOG_INTERVAL_MS = 3600000UL;  // stündlich
 
 sdmmc_card_t *card = nullptr;
 bool mounted = false;
@@ -124,40 +123,38 @@ uint64_t sdFreeBytes() {
     return freeB;
 }
 
-bool readConfigCsv(float &full, float &empty, float &capacity) {
+bool readConfigLine(char *buf, size_t len) {
     if (!mounted) return false;
     FILE *f = fopen(CONF_FILE, "r");
     if (!f) return false;
-    float a = 0, b = 0, c = 0;
-    int n = fscanf(f, " %f , %f , %f", &a, &b, &c);
+    bool ok = fgets(buf, len, f) != nullptr;
     fclose(f);
-    if (n < 2) return false;
-    full = a;
-    empty = b;
-    if (n == 3 && c > 0) capacity = c;
-    return true;
+    return ok;
 }
 
-void writeConfigCsv(float full, float empty, float capacity) {
+void writeConfigLine(const char *line) {
     if (!mounted) return;
     FILE *f = fopen(CONF_FILE, "w");  // "w" überschreibt die Datei
     if (!f) return;
-    fprintf(f, "%.1f,%.1f,%.1f\n", full, empty, capacity);
+    fputs(line, f);
     fclose(f);
 }
 
+// Ein Eintrag pro Stunde, zur vollen Stunde. Fehlt nach einem Neustart der Eintrag der
+// laufenden Stunde, wird er sofort nachgeholt (wie V6: erster Eintrag, sobald die Uhrzeit da ist).
 void loop() {
-    static uint32_t lastLog = 0;
-    static bool loggedOnce = false;
-    if (loggedOnce && millis() - lastLog < LOG_INTERVAL_MS) return;
     struct tm tm;
     if (!timeValid(tm)) return;          // keine Einträge mit "1970"
+    time_t now = time(nullptr);
+    long slot = (long)(now / 3600);      // Stundenraster (Zeitzonen liegen auf vollen Stunden)
+    static long lastSlot = -1;
+    if (lastSlot < 0 && histCount > 0) lastSlot = (long)(historyAt(histCount - 1).t / 3600);
+    if (slot <= lastSlot) return;
     const Reading &r = level::current();
     if (!r.valid) return;                // Sensorfehler werden nicht gespeichert
     appendMeasurement(tm, r);
-    pushSample({time(nullptr), (float)r.distance, r.pct, r.liters});
-    loggedOnce = true;
-    lastLog = millis();
+    pushSample({now, (float)r.distance, r.pct, r.liters});
+    lastSlot = slot;
 }
 
 size_t historyCount() { return histCount; }
