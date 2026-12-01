@@ -195,9 +195,11 @@ Alternativ über die Webseite unter *Kalibrierung* (wie bei V6).
 | Füllstand unter kritischer Schwelle (Standard 5 %) | LED blinkt schnell | Display blinkt schnell (0,25 s) |
 | Sensorfehler | LED aus | Display blitzt alle 2 s doppelt |
 
-- Im Ruhemodus wird die Hintergrundbeleuchtung abgeschaltet. Bei niedrigem Füllstand schaltet
-  sie im Takt ein und aus und zeigt dabei groß den Füllstand und „Füllstand niedrig“ bzw.
-  „Bitte nachfüllen!“ an.
+- Im Ruhemodus wird der Bildschirm schwarz. Bei niedrigem Füllstand erscheint im Takt groß der
+  Füllstand mit „Füllstand niedrig“ bzw. „Bitte nachfüllen!“.
+- Die Hintergrundbeleuchtung bleibt dabei immer an. Jedes Einschalten der Beleuchtung lässt die
+  Versorgung auf dem Board kurz einbrechen; das brachte den ESP32 zum Absturz, trennte den
+  USB-Wandler (COM-Port) und ließ den TOF10120 hängen.
 - **Der erste Tipp weckt nur** das Display und löst keine Schaltfläche aus.
 - *Blinktest (10 s)* zeigt das Blinken zur Probe, *Ruhemodus jetzt* schaltet sofort ab.
 - Das Blinken lässt sich in den Einstellungen abschalten.
@@ -236,8 +238,8 @@ stehen unter *Einstellungen → Verlauf & Prognose*. Die Abfrage läuft im Hinte
 die Oberfläche nicht. An Open-Meteo wird nur die Postleitzahl bzw. deren Koordinaten gesendet.
 
 > Die Beleuchtung dieses Boards kann nur ein- und ausgeschaltet, aber nicht gedimmt werden
-> (sie hängt am IO-Expander, nicht an einem PWM-Pin). Daher „blinkt“ das Display durch
-> Ein- und Ausschalten.
+> (sie hängt am IO-Expander, nicht an einem PWM-Pin). Weil schon das Einschalten die
+> Versorgung stört, bleibt sie an, und das Display „blinkt“ über den Bildinhalt.
 
 ---
 
@@ -421,7 +423,7 @@ Firmware-Version in `src/app/settings.h` (`FW_VERSION`) bei Änderungen hochzäh
 | Prognose zeigt „Monatsprofil“ statt Wetterdaten | kein Internet, keine/falsche PLZ; Meldung steht unter *Einstellungen → Verlauf & Prognose* |
 | „Prognose: noch zu wenig Verlaufsdaten“ | erst ab 7 Tagen Verlauf in der Heizperiode; danach bleibt der gelernte Wert erhalten |
 | Display blendet auf, Statusleiste springt von „offline“ auf WLAN | Das Gerät ist neu gestartet. Grund und Zahl der Abstürze stehen unter *Einstellungen → Info* bzw. in `/api/status` |
-| Build bricht ab mit „Veraltete sdkconfig“ | Nach einer Änderung an `custom_sdkconfig` in `platformio.ini` die Datei `sdkconfig.waveshare_s3_lcd43` im Projektordner löschen, dann neu bauen |
+| Build bricht ab mit „Veraltete sdkconfig“ | Nach einer Änderung an `custom_sdkconfig` in `platformio.ini` die Dateien `sdkconfig.waveshare_s3_lcd43` und `sdkconfig.defaults` im Projektordner löschen, dann neu bauen (dauert 10–20 Minuten) |
 | Update über WLAN gesperrt | Zeile `OTA;Passwort` in `wifi.txt` fehlt; Karte einstecken und neu starten |
 | Upload schlägt fehl | BOOT-Taste halten, RESET kurz drücken, BOOT loslassen, erneut hochladen |
 

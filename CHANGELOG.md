@@ -6,6 +6,12 @@ Jede Version bekommt in Git ein Tag mit demselben Namen (z. B. `T1.2`). Das Disp
 `T1.2 (6b2d2e7, 01.12.2026)`. Ein `+` hinter dem Git-Stand bedeutet, dass mit nicht
 eingecheckten Änderungen gebaut wurde.
 
+## T1.4 (01.12.2026)
+- Hintergrundbeleuchtung bleibt nach dem Start immer an. Ruhemodus = schwarzer Bildschirm,
+  Blinken über den Bildinhalt. Das Einschalten der Beleuchtung ließ die Versorgung auf dem Board
+  einbrechen (Abstürze beim Wecken, COM-Port-Abbrüche alle 2 s beim Blinken, hängender Sensor)
+- Fehlerbehandlung aus dem internen RAM, damit Abstürze eine Meldung ausgeben
+
 ## T1.3 (01.12.2026)
 - Sensor: Messwerte ab einer einstellbaren Grenze (Standard 1990 mm) gelten als „kein Echo“.
   Das Display zeigt dann „Sensor: kein Echo“ statt 0 % und Nachfüll-Alarm. Einstellbar unter

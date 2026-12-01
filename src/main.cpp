@@ -26,7 +26,10 @@
 // custom_sdkconfig nicht immer in eine schon vorhandene sdkconfig.<env>. Mit eingeschalteter
 // Prüfung stürzt die Firmware beim Wetterabruf ab (siehe platformio.ini).
 #if CONFIG_LWIP_CHECK_THREAD_SAFETY
-#error "Veraltete sdkconfig: Datei sdkconfig.waveshare_s3_lcd43 im Projektordner löschen und neu bauen"
+#error "Veraltete sdkconfig: sdkconfig.waveshare_s3_lcd43 und sdkconfig.defaults im Projektordner löschen, neu bauen"
+#endif
+#if !CONFIG_ESP_PANIC_HANDLER_IRAM
+#error "Veraltete sdkconfig: sdkconfig.waveshare_s3_lcd43 und sdkconfig.defaults im Projektordner löschen, neu bauen"
 #endif
 
 namespace {

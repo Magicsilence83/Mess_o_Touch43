@@ -30,6 +30,7 @@ constexpr int TAB_H = 64;
 lv_obj_t *scrMain, *scrIdle;
 lv_obj_t *lblClock, *lblWifi, *lblSd, *lblSensor, *lblWeather;
 lv_obj_t *updateBox = nullptr, *updateLbl, *updateBar;
+lv_obj_t *blankObj = nullptr;
 lv_obj_t *tankBar, *tankWarnLine, *lblPct, *lblLiters, *lblOf, *chip, *chipLbl, *lblInfo;
 lv_obj_t *chart, *rangeBtns, *lblChartInfo;
 lv_chart_series_t *ser, *serFc;
@@ -1062,6 +1063,22 @@ void showUpdate(int pct, const char *text) {
         lv_bar_set_value(updateBar, pct, LV_ANIM_OFF);
     }
     lv_refr_now(nullptr);  // Update blockiert die Hauptschleife, daher sofort zeichnen
+}
+
+void setBlank(bool blank) {
+    if (!blankObj) {
+        // eigene Ebene über allem (auch über Tastatur und Dialogen), fängt keine Berührungen ab
+        blankObj = lv_obj_create(lv_layer_sys());
+        lv_obj_remove_style_all(blankObj);
+        lv_obj_set_size(blankObj, LCD_H_RES, LCD_V_RES);
+        lv_obj_set_style_bg_color(blankObj, lv_color_black(), 0);
+        lv_obj_set_style_bg_opa(blankObj, LV_OPA_COVER, 0);
+        lv_obj_clear_flag(blankObj, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(blankObj, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (blank == !lv_obj_has_flag(blankObj, LV_OBJ_FLAG_HIDDEN)) return;
+    if (blank) lv_obj_clear_flag(blankObj, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(blankObj, LV_OBJ_FLAG_HIDDEN);
 }
 
 void showIdle(bool idle) {
