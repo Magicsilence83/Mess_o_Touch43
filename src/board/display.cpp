@@ -13,6 +13,7 @@ lv_disp_draw_buf_t drawBuf;
 lv_disp_drv_t dispDrv;
 lv_indev_drv_t indevDrv;
 constexpr int DRAW_BUF_LINES = 40;
+constexpr uint32_t RESYNC_MS = 500;  // spätestens nach 0,5 s ist ein Bildversatz wieder weg
 
 void flushCb(lv_disp_drv_t *drv, const lv_area_t *a, lv_color_t *px) {
     esp_lcd_panel_draw_bitmap(panel, a->x1, a->y1, a->x2 + 1, a->y2 + 1, px);
@@ -99,5 +100,16 @@ bool begin() {
     return true;
 }
 
-void loop() { lv_timer_handler(); }
+void loop() {
+    lv_timer_handler();
+    // Ohne Bounce-Buffer kann der DMA bei hoher PSRAM-Last (WLAN, Neuzeichnen, Flash schreiben)
+    // kurz zu spät kommen; das Bild verrutscht dann dauerhaft um einige Pixel. Ein Neustart der
+    // Übertragung (wird erst beim nächsten VSYNC ausgeführt) richtet es wieder aus.
+    // Empfehlung von Espressif für diesen Fall: esp_lcd_rgb_panel_restart().
+    static uint32_t lastResync = 0;
+    if (panel && millis() - lastResync >= RESYNC_MS) {
+        lastResync = millis();
+        esp_lcd_rgb_panel_restart(panel);
+    }
+}
 }  // namespace display
