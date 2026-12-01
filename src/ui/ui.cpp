@@ -379,6 +379,7 @@ String forecastLine() {
     if (!f.warnReached) t += f.daysToWarn > 0 ? "Warnung " + fcDate(f.daysToWarn) : String("Warnung nicht vor 2 Jahren");
     if (f.warnReached && !f.critReached && f.daysToCrit > 0) t += "Kritisch " + fcDate(f.daysToCrit);
     if (f.daysToEmpty > 0) t += (t.length() ? "  ·  leer " : "leer ") + fcDate(f.daysToEmpty);
+    if (t.length() == 0) t = f.critReached ? "Bitte nachfüllen" : "leer nicht vor 2 Jahren";
     return t;
 }
 
@@ -584,9 +585,11 @@ void toast(const char *text) {
 void saveSettings(lv_event_t *) {
     kbHide();
     Settings c = settings::get();
-    c.capacityL = atoi(lv_textarea_get_text(taTank));
-    c.distFullMm = atoi(lv_textarea_get_text(taFull));
-    c.distEmptyMm = atoi(lv_textarea_get_text(taEmpty));
+    if (dirty & DIRTY_TANK) {  // nur übernehmen, was bearbeitet wurde (Felder zeigen ganze Zahlen)
+        c.capacityL = atoi(lv_textarea_get_text(taTank));
+        c.distFullMm = atoi(lv_textarea_get_text(taFull));
+        c.distEmptyMm = atoi(lv_textarea_get_text(taEmpty));
+    }
     if (!settings::tankValid(c)) {
         toast(LV_SYMBOL_WARNING "  Ungültig: \"leer\" mind. 50 mm größer als \"voll\", Tank 1–100.000 l");
         return;
@@ -704,6 +707,7 @@ void buildSettings(lv_obj_t *tab) {
 
     lv_obj_t *c = card(tab, "Tank & Kalibrierung");
     taTank = labeledField(c, "Tankvolumen (Liter)", true);
+    lv_textarea_set_max_length(taTank, 6);  // bis 100.000 l
     taFull = labeledField(c, "Abstand bei VOLL (mm)", true);
     taEmpty = labeledField(c, "Abstand bei LEER (mm)", true);
     lv_obj_t *r = row(c);

@@ -134,6 +134,7 @@
       if (s.forecastWarn) parts.push('Warnschwelle ca. ' + s.forecastWarn);
       if (s.forecastEmpty) parts.push('leer ca. ' + s.forecastEmpty);
       if (s.forecastWarn || s.forecastEmpty) parts.push('Prognose: ' + s.forecastSource);
+      else if (s.avgPerDay > 0 && s.valid) parts.push('reicht noch ca. ' + Math.round(s.liters / s.avgPerDay) + ' Tage');
       $('avg').textContent = parts.length ? parts.join(' · ') : 'Verbrauch: noch zu wenig Verlaufsdaten';
     } catch (e) {}
   }

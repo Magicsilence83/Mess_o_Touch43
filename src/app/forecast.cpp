@@ -149,9 +149,16 @@ bool geocode(FetchJob &j) {
     strlcpy(j.loc.plz, j.plz, sizeof(j.loc.plz));
     j.loc.lat = strtof(lat, nullptr);
     j.loc.lon = strtof(lon, nullptr);
+    // Ortsname bis zum schließenden Anführungszeichen; Escape-Folgen (\") werden ausgelassen,
+    // damit der Name später gefahrlos in JSON und Anzeige landet
     size_t n = 0;
-    while (name && name[n] && name[n] != '"' && n < sizeof(j.loc.name) - 1) n++;
-    memcpy(j.loc.name, name ? name : "", n);
+    for (const char *c = name; c && *c && *c != '"' && n < sizeof(j.loc.name) - 1; c++) {
+        if (*c == '\\') {
+            if (!*++c) break;
+            continue;
+        }
+        j.loc.name[n++] = *c;
+    }
     j.loc.name[n] = 0;
     return true;
 }
@@ -203,6 +210,7 @@ void startFetch() {
     job.needGeo = strcmp(loc.plz, plz) != 0 || loc.lat == 0;
     job.loc = loc;
     busy = true;
+    nextFetchMs = millis() + RETRY_MS;  // wird bei Erfolg auf REFRESH_MS gesetzt
     // Eigener Task, damit die Oberfläche während der Abfrage (1–3 s) nicht stehen bleibt
     if (xTaskCreatePinnedToCore(fetchTask, "wetter", 12288, nullptr, 1, nullptr, 0) != pdPASS) {
         busy = false;
@@ -237,8 +245,11 @@ void calculate() {
         float spanDays = (storage::historyAt(hc - 1).t - storage::historyAt(0).t) / 86400.0f;
         int days = (int)min(60.0f, spanDays);
         if (days >= 7) {
-            float kd = 0;
-            for (int i = 0; i < days; i++) kd += kdForDay(now, -i);
+            // Gradtage passend zum Verbrauchsfenster "letzte days*24 Stunden": heute nur der
+            // vergangene Teil, dafür der Rest des Tages vor dem Fenster anteilig
+            float today = (now - dayStart(now, 0)) / 86400.0f;
+            float kd = today * kdForDay(now, 0) + (1 - today) * kdForDay(now, -days);
+            for (int i = 1; i < days; i++) kd += kdForDay(now, -i);
             float liters = storage::consumptionLiters(days * 24);
             if (kd >= 40) {  // genug Heiztage für eine belastbare Aussage
                 k = liters / kd;
@@ -329,7 +340,7 @@ void loop() {
         calcRequested = true;
     }
     bool wantWeather = settings::get().plz[0] && net::connected() && net::timeSynced();
-    if (wantWeather && !busy && (int32_t)(now - nextFetchMs) >= 0) startFetch();
+    if (wantWeather && !busy && !done && (int32_t)(now - nextFetchMs) >= 0) startFetch();
 
     if (calcRequested || now - lastCalcMs > 3600000UL || (!res.valid && now - lastCalcMs > 60000)) {
         calcRequested = false;

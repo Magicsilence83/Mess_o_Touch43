@@ -87,7 +87,9 @@ bool requestFromOwnPage() {
     host.toLowerCase();
     int colon = host.indexOf(':');
     String hostOnly = colon >= 0 ? host.substring(0, colon) : host;
-    bool hostOk = hostOnly == net::ip() || hostOnly == HOSTNAME ".local" || hostOnly == HOSTNAME;
+    if (hostOnly.endsWith(".")) hostOnly.remove(hostOnly.length() - 1);
+    // IP-Adresse, "oeltank", "oeltank.local" oder ein Name aus dem Router, z. B. "oeltank.fritz.box"
+    bool hostOk = hostOnly == net::ip() || hostOnly == HOSTNAME || hostOnly.startsWith(HOSTNAME ".");
     if (!hostOk) return false;
     if (!server.hasHeader("Origin")) return true;
     String origin = server.header("Origin");
@@ -115,6 +117,7 @@ void handleConfigPost() {
     settings::get() = c;
     settings::save();
     level::measureNow();
+    forecast::requestRecalc();
     server.send(storage::sdOk() ? 200 : 500, "text/plain",
                 storage::sdOk() ? "OK" : "Werte uebernommen, aber Speichern auf SD fehlgeschlagen");
 }
