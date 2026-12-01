@@ -34,7 +34,7 @@ void saveNets() {
 
 void loadNets() {
     Preferences p;
-    p.begin("wifi", true);
+    p.begin("wifi", false);  // schreibbar öffnen: legt den Namensraum beim ersten Start an
     netCount = min<int>(p.getUChar("n", 0), net::MAX_NETWORKS);
     bool seeded = p.getBool("seeded", netCount > 0);
     for (int i = 0; i < netCount; i++) {

@@ -43,7 +43,7 @@ bool parseConfigLine(const char *line, Settings &c) {
 }
 
 void load() {
-    prefs.begin("messo", true);
+    prefs.begin("messo", false);  // schreibbar öffnen: legt den Namensraum beim ersten Start an
     s.distFullMm = prefs.getFloat("full", s.distFullMm);
     s.distEmptyMm = prefs.getFloat("empty", s.distEmptyMm);
     s.capacityL = prefs.getFloat("cap", s.capacityL);

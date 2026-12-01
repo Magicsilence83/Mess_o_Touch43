@@ -301,7 +301,7 @@ void calculate() {
 namespace forecast {
 void begin() {
     Preferences p;
-    p.begin("fc", true);
+    p.begin("fc", false);  // schreibbar öffnen: legt den Namensraum beim ersten Start an
     storedK = p.getFloat("k", 0);
     p.getString("plz", loc.plz, sizeof(loc.plz));
     loc.lat = p.getFloat("lat", 0);

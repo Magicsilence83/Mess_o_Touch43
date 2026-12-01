@@ -37,7 +37,14 @@ bool begin() {
     cfg.data_width = 16;
     cfg.bits_per_pixel = 16;
     cfg.num_fbs = 1;
-    cfg.bounce_buffer_size_px = 10 * LCD_H_RES;
+    // Kein Bounce-Buffer: Dessen Interrupt kopiert Pixel aus dem PSRAM. Während eines
+    // Flash-Schreibvorgangs (NVS, Einstellungen speichern) ist der Cache und damit das PSRAM
+    // abgeschaltet, und der vorkompilierte Arduino-Core ist dafür nicht ausgelegt
+    // (CONFIG_LCD_RGB_ISR_IRAM_SAFE fehlt) -> Absturz "Cache disabled but cached memory region
+    // accessed" und Boot-Schleife. Ohne Bounce-Buffer liest der DMA direkt aus dem PSRAM;
+    // beim Schreiben in den Flash kann das Bild höchstens kurz zucken.
+    cfg.bounce_buffer_size_px = 0;
+    cfg.dma_burst_size = 64;
     cfg.clk_src = LCD_CLK_SRC_DEFAULT;
     cfg.disp_gpio_num = -1;
     cfg.pclk_gpio_num = PIN_LCD_PCLK;
