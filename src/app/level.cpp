@@ -9,6 +9,7 @@ namespace {
 constexpr uint32_t MEASURE_INTERVAL_MS = 5000;
 constexpr uint32_t SAMPLE_GAP_MS = 20;
 constexpr uint8_t SAMPLES = 5;
+constexpr uint32_t SENSOR_PROBE_MS = 30000;
 
 Reading r;
 uint32_t lastMeasure = 0;
@@ -44,6 +45,7 @@ void finishCycle() {
     if (good == 0 || good * 2 < SAMPLES) {  // weniger als die Hälfte gültig
         if (r.valid) Serial.println("[TOF] Sensorfehler: kein gültiger Messwert");
         r.valid = false;
+        if (good == 0) found = false;  // antwortet gar nicht mehr: nur noch alle 30 s nachsehen
         return;
     }
     // Insertion-Sort, dann Median
@@ -74,6 +76,18 @@ void measureNow() {
 
 void loop() {
     uint32_t now = millis();
+    // Kein Sensor am Bus: nur alle 30 s nachsehen, ob er inzwischen angeschlossen ist,
+    // statt alle 5 s fünf Leseversuche (jeder erzeugt eine I2C-Fehlermeldung im Log).
+    if (!found) {
+        static uint32_t lastProbe = 0;
+        everMeasured = true;  // Zustand "Sensorfehler"
+        r.valid = false;
+        if (now - lastProbe < SENSOR_PROBE_MS) return;
+        lastProbe = now;
+        found = initTOF10120();
+        if (found) startCycle();
+        return;
+    }
     if (!running) {
         if (now - lastMeasure >= MEASURE_INTERVAL_MS) startCycle();
         return;
