@@ -417,6 +417,7 @@ Firmware-Version in `src/app/settings.h` (`FW_VERSION`) bei Änderungen hochzäh
 | Prognose zeigt „Monatsprofil“ statt Wetterdaten | kein Internet, keine/falsche PLZ; Meldung steht unter *Einstellungen → Verlauf & Prognose* |
 | „Prognose: noch zu wenig Verlaufsdaten“ | erst ab 7 Tagen Verlauf in der Heizperiode; danach bleibt der gelernte Wert erhalten |
 | Display blendet auf, Statusleiste springt von „offline“ auf WLAN | Das Gerät ist neu gestartet. Grund und Zahl der Abstürze stehen unter *Einstellungen → Info* bzw. in `/api/status` |
+| Build bricht ab mit „Veraltete sdkconfig“ | Nach einer Änderung an `custom_sdkconfig` in `platformio.ini` die Datei `sdkconfig.waveshare_s3_lcd43` im Projektordner löschen, dann neu bauen |
 | Update über WLAN gesperrt | Zeile `OTA;Passwort` in `wifi.txt` fehlt; Karte einstecken und neu starten |
 | Upload schlägt fehl | BOOT-Taste halten, RESET kurz drücken, BOOT loslassen, erneut hochladen |
 

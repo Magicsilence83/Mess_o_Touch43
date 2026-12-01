@@ -20,6 +20,14 @@
 #include "board/ch422g.h"
 #include "board/display.h"
 #include "ui/ui.h"
+#include <sdkconfig.h>
+
+// Schutz vor einer veralteten ESP-IDF-Konfiguration: PlatformIO übernimmt Änderungen an
+// custom_sdkconfig nicht immer in eine schon vorhandene sdkconfig.<env>. Mit eingeschalteter
+// Prüfung stürzt die Firmware beim Wetterabruf ab (siehe platformio.ini).
+#if CONFIG_LWIP_CHECK_THREAD_SAFETY
+#error "Veraltete sdkconfig: Datei sdkconfig.waveshare_s3_lcd43 im Projektordner löschen und neu bauen"
+#endif
 
 namespace {
 bool hasDisplay = false;
