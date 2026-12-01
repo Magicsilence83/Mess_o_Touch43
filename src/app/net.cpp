@@ -3,6 +3,7 @@
 #include <ESPmDNS.h>
 #include <Preferences.h>
 #include <esp_sntp.h>
+#include "ota.h"
 #include "settings.h"
 #include "storage.h"
 #include "../board/board.h"
@@ -78,6 +79,7 @@ int upsertNet(const String &ssid, const String &pass, bool &changed) {
 }
 
 // wifi.txt auf der SD-Karte: eine Zeile pro Netz "SSID;Passwort", Zeilen mit # sind Kommentare.
+// Die Zeile "OTA;Passwort" setzt das Passwort für Firmware-Updates über WLAN.
 // Wird bei jedem Start gelesen; so lässt sich ein geändertes Passwort ohne Flashen eintragen.
 void loadWifiTxt() {
     if (!storage::sdOk()) return;
@@ -94,6 +96,11 @@ void loadWifiTxt() {
         if (sep <= 0) continue;
         String ssid = l.substring(0, sep), pass = l.substring(sep + 1);
         ssid.trim();
+        if (ssid.equalsIgnoreCase("OTA")) {  // Passwort für Updates über WLAN, kein Netz
+            pass.trim();
+            ota::setPassword(pass);
+            continue;
+        }
         if (ssid.isEmpty() || ssid.length() > 32 || pass.length() > 63) continue;
         upsertNet(ssid, pass, changed);
         n++;

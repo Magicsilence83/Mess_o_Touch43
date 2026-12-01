@@ -1,7 +1,7 @@
 #pragma once
 #include <Arduino.h>
 
-#define FW_VERSION "T1.1"   // "T" = Touch-Variante, unabhängig von der V6-Nummerierung
+#define FW_VERSION "T1.2"   // "T" = Touch-Variante, unabhängig von der V6-Nummerierung
 #define HOSTNAME "oeltank"  // http://oeltank.local (wie V5/V6)
 // Europa/Berlin inkl. Sommerzeit (wie V6). Wird schon vor dem Laden des Verlaufs gesetzt.
 #define TZ_EU_BERLIN "CET-1CEST,M3.5.0,M10.5.0/3"

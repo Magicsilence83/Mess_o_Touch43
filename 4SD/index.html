@@ -48,8 +48,9 @@
   </div>
 
   <div class="card">
-    <a href="/measurements.csv" download>Messwerte herunterladen (CSV)</a>
+    <a href="/measurements.csv" download>Messwerte herunterladen (CSV)</a> · <a href="/update">Firmware-Update</a>
     <p class="muted">Firmware <span id="ver">–</span> · WLAN <span id="rssi">–</span> dBm · SD <span id="sd">–</span></p>
+    <p class="muted" id="sys"></p>
   </div>
 
   <details class="card">
@@ -136,6 +137,11 @@
       if (s.forecastWarn || s.forecastEmpty) parts.push('Prognose: ' + s.forecastSource);
       else if (s.avgPerDay > 0 && s.valid) parts.push('reicht noch ca. ' + Math.round(s.liters / s.avgPerDay) + ' Tage');
       $('avg').textContent = parts.length ? parts.join(' · ') : 'Verbrauch: noch zu wenig Verlaufsdaten';
+      const c = v => v.toFixed(1).replace('.', ',') + ' °C';
+      if (s.outdoorTemp != null) $('avg').textContent += ' · Außen ' + c(s.outdoorTemp) +
+        (s.tempMin != null && s.tempMax != null ? ' (heute ' + c(s.tempMin) + ' bis ' + c(s.tempMax) + ')' : '');
+      if (s.resetReason) $('sys').textContent = 'Letzter Neustart: ' + s.resetReason + ' · Starts seit Update: ' +
+        s.boots + ', davon Abstürze: ' + s.crashes;
     } catch (e) {}
   }
 

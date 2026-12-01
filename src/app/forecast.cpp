@@ -25,6 +25,8 @@ struct Weather {
     bool valid = false;
     time_t day0 = 0;           // Mitternacht (Ortszeit) des ersten Tages
     float temp[WX_DAYS];       // Tagesmittel, NAN = fehlt
+    float tmin[WX_DAYS], tmax[WX_DAYS];
+    float current = NAN;       // aktuelle Außentemperatur
     int count = 0;
     time_t fetched = 0;
 };
@@ -49,7 +51,7 @@ struct FetchJob {
 FetchJob job;
 volatile bool busy = false, done = false;
 uint32_t nextFetchMs = 0;
-constexpr uint32_t REFRESH_MS = 6UL * 3600 * 1000;   // alle 6 Stunden
+constexpr uint32_t REFRESH_MS = 3600UL * 1000;       // stündlich (auch für die aktuelle Außentemperatur)
 constexpr uint32_t RETRY_MS = 30UL * 60 * 1000;      // nach Fehler in 30 Minuten
 String lastError;
 
@@ -134,32 +136,85 @@ bool httpGet(const String &url, String &body, char *error, size_t errLen) {
     return true;
 }
 
-bool geocode(FetchJob &j) {
-    String body;
-    String url = String("https://geocoding-api.open-meteo.com/v1/search?count=1&language=de&format=json&countryCode=DE&name=") + j.plz;
-    if (!httpGet(url, body, j.error, sizeof(j.error))) return false;
-    const char *r = after(body.c_str(), "\"results\":[");
-    const char *lat = after(r, "\"latitude\":");
-    const char *lon = after(r, "\"longitude\":");
-    const char *name = after(r, "\"name\":\"");
-    if (!lat || !lon) {
-        snprintf(j.error, sizeof(j.error), "PLZ %s nicht gefunden", j.plz);
-        return false;
+// Prozent-Kodierung für einen Ortsnamen in der URL (Umlaute als UTF-8-Bytes)
+String urlEncode(const char *in) {
+    String out;
+    for (const unsigned char *c = (const unsigned char *)in; *c; c++) {
+        if (isalnum(*c) || *c == '-' || *c == '.' || *c == '_') {
+            out += (char)*c;
+        } else {
+            char b[4];
+            snprintf(b, sizeof(b), "%%%02X", *c);
+            out += b;
+        }
     }
-    strlcpy(j.loc.plz, j.plz, sizeof(j.loc.plz));
-    j.loc.lat = strtof(lat, nullptr);
-    j.loc.lon = strtof(lon, nullptr);
-    // Ortsname bis zum schließenden Anführungszeichen; Escape-Folgen (\") werden ausgelassen,
-    // damit der Name später gefahrlos in JSON und Anzeige landet
+    return out;
+}
+
+// Kopiert einen JSON-Text bis zum schließenden Anführungszeichen; Escape-Folgen (\") werden
+// ausgelassen, damit der Text später gefahrlos in JSON und Anzeige landet
+void copyJsonString(const char *src, char *dst, size_t len) {
     size_t n = 0;
-    for (const char *c = name; c && *c && *c != '"' && n < sizeof(j.loc.name) - 1; c++) {
+    for (const char *c = src; c && *c && *c != '"' && n < len - 1; c++) {
         if (*c == '\\') {
             if (!*++c) break;
             continue;
         }
-        j.loc.name[n++] = *c;
+        dst[n++] = *c;
     }
-    j.loc.name[n] = 0;
+    dst[n] = 0;
+}
+
+// Sucht in einer Open-Meteo-Geocoding-Antwort den ersten Treffer (bei `state` nur einen im
+// passenden Bundesland) und übernimmt Koordinaten und Namen.
+bool pickResult(const String &body, const char *state, FetchJob &j) {
+    const char *p = after(body.c_str(), "\"results\":[");
+    while (p && *p == '{') {
+        const char *next = strstr(p + 1, "},{\"id\":");  // Beginn des nächsten Treffers
+        String entry = next ? String(p).substring(0, next - p) : String(p);
+        const char *e = entry.c_str();
+        bool stateOk = !state || !state[0] || strstr(e, (String("\"admin1\":\"") + state + "\"").c_str());
+        const char *lat = after(e, "\"latitude\":");
+        const char *lon = after(e, "\"longitude\":");
+        if (stateOk && lat && lon) {
+            j.loc.lat = strtof(lat, nullptr);
+            j.loc.lon = strtof(lon, nullptr);
+            copyJsonString(after(e, "\"name\":\""), j.loc.name, sizeof(j.loc.name));
+            return true;
+        }
+        p = next ? next + 2 : nullptr;
+    }
+    return false;
+}
+
+bool geocode(FetchJob &j) {
+    String body;
+    // 1. Versuch: Open-Meteo direkt mit der Postleitzahl
+    String url = String("https://geocoding-api.open-meteo.com/v1/search?count=1&language=de&format=json&countryCode=DE&name=") + j.plz;
+    if (!httpGet(url, body, j.error, sizeof(j.error))) return false;
+    bool found = pickResult(body, nullptr, j);
+    if (!found) {
+        // 2. Versuch: Open-Meteo kennt viele deutsche PLZ nicht. Dann den Ortsnamen bei OpenPLZ
+        // (amtliches Verzeichnis) nachschlagen und den Ort über seinen Namen suchen.
+        if (!httpGet(String("https://openplzapi.org/de/Localities?postalCode=") + j.plz, body, j.error, sizeof(j.error)))
+            return false;
+        char name[48], state[40] = "";
+        copyJsonString(after(body.c_str(), "\"name\":\""), name, sizeof(name));
+        copyJsonString(after(after(body.c_str(), "\"federalState\":{"), "\"name\":\""), state, sizeof(state));
+        if (name[0]) {
+            url = String("https://geocoding-api.open-meteo.com/v1/search?count=10&language=de&format=json&countryCode=DE&name=") +
+                  urlEncode(name);
+            if (!httpGet(url, body, j.error, sizeof(j.error))) return false;
+            // gleichnamige Orte: den im richtigen Bundesland nehmen, sonst den ersten
+            found = pickResult(body, state, j) || pickResult(body, nullptr, j);
+            if (found) strlcpy(j.loc.name, name, sizeof(j.loc.name));
+        }
+    }
+    if (!found) {
+        snprintf(j.error, sizeof(j.error), "PLZ %s nicht gefunden", j.plz);
+        return false;
+    }
+    strlcpy(j.loc.plz, j.plz, sizeof(j.loc.plz));
     return true;
 }
 
@@ -167,7 +222,7 @@ bool fetchWeather(FetchJob &j) {
     char url[256];
     snprintf(url, sizeof(url),
              "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
-             "&daily=temperature_2m_max,temperature_2m_min&past_days=%d&forecast_days=%d&timezone=Europe%%2FBerlin",
+             "&current=temperature_2m&daily=temperature_2m_max,temperature_2m_min&past_days=%d&forecast_days=%d&timezone=Europe%%2FBerlin",
              j.loc.lat, j.loc.lon, WX_PAST, WX_FUTURE);
     String body;
     if (!httpGet(url, body, j.error, sizeof(j.error))) return false;
@@ -180,9 +235,11 @@ bool fetchWeather(FetchJob &j) {
         strlcpy(j.error, "Wetterdaten unverständlich", sizeof(j.error));
         return false;
     }
-    static float tmax[WX_DAYS], tmin[WX_DAYS];
-    int n = min(parseArray(pmax, tmax, WX_DAYS), parseArray(pmin, tmin, WX_DAYS));
-    for (int i = 0; i < n; i++) j.wx.temp[i] = (tmax[i] + tmin[i]) / 2;  // NAN bleibt NAN
+    int n = min(parseArray(pmax, j.wx.tmax, WX_DAYS), parseArray(pmin, j.wx.tmin, WX_DAYS));
+    for (int i = 0; i < n; i++) j.wx.temp[i] = (j.wx.tmax[i] + j.wx.tmin[i]) / 2;  // NAN bleibt NAN
+    // "current_units" steht davor und enthält denselben Schlüssel, daher erst "current":{ suchen
+    const char *cur = after(after(body.c_str(), "\"current\":{"), "\"temperature_2m\":");
+    j.wx.current = cur && strncmp(cur, "null", 4) != 0 ? strtof(cur, nullptr) : NAN;
     struct tm tm = {};
     tm.tm_year = y - 1900;
     tm.tm_mon = m - 1;
@@ -387,6 +444,17 @@ String statusText() {
         t += "\nPrognose: noch zu wenig Verlaufsdaten (mind. 7 Tage)";
     }
     return t;
+}
+
+bool weatherNow(float &current, float &todayMin, float &todayMax) {
+    if (!wx.valid) return false;
+    time_t now = time(nullptr);
+    long idx = lround((double)(dayStart(now, 0) - wx.day0) / 86400.0);
+    if (idx < 0 || idx >= wx.count) return false;
+    current = wx.current;
+    todayMin = wx.tmin[idx];
+    todayMax = wx.tmax[idx];
+    return !isnan(current) || !isnan(todayMin);
 }
 
 float projectedPct(int day) {

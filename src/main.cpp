@@ -10,9 +10,11 @@
 #include "app/forecast.h"
 #include "app/level.h"
 #include "app/net.h"
+#include "app/ota.h"
 #include "app/power.h"
 #include "app/settings.h"
 #include "app/storage.h"
+#include "app/sysinfo.h"
 #include "app/web.h"
 #include "board/board.h"
 #include "board/ch422g.h"
@@ -27,6 +29,7 @@ void setup() {
     Serial.begin(115200);
     delay(200);
     Serial.println("\nMess-o Touch 4.3, Firmware " FW_VERSION);
+    sysinfo::begin();
 
     Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, I2C_FREQ_HZ);
     if (!ch422g::begin()) Serial.println("[IO] CH422G antwortet nicht");
@@ -46,11 +49,16 @@ void setup() {
     if (hasDisplay) {
         ui::begin();
         power::begin();
+        ota::onStatus([](int pct, const char *text) {
+            power::wake();
+            ui::showUpdate(pct, text);
+        });
     } else {
         Serial.println("[LCD] Display-Start fehlgeschlagen, weiter ohne Anzeige");
     }
 
-    net::begin();
+    net::begin();   // liest auch die wifi.txt (mit dem OTA-Passwort)
+    ota::begin();
     web::begin();
 }
 
@@ -59,6 +67,7 @@ void loop() {
     storage::loop();
     forecast::loop();
     net::loop();
+    ota::loop();
     web::loop();
     if (hasDisplay) {
         power::loop();

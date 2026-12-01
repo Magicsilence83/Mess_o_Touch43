@@ -1,0 +1,10 @@
+; Firmware über WLAN aus VS Code flashen ("Upload" wie gewohnt, aber ohne Kabel).
+; 1. Diese Datei als local_ota.ini speichern (sie wird nicht ins Git übernommen).
+; 2. Unten das Passwort aus der Zeile "OTA;Passwort" der wifi.txt eintragen.
+; 3. Zum Flashen per Kabel die Datei wieder umbenennen (z. B. in local_ota.ini.aus).
+[env:waveshare_s3_lcd43]
+upload_protocol = espota
+; Name im Heimnetz; falls er nicht gefunden wird, die IP-Adresse eintragen (Info-Karte am Display)
+upload_port = oeltank.local
+upload_flags =
+    --auth=HIER_DAS_OTA_PASSWORT

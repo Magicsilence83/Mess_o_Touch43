@@ -140,12 +140,31 @@ esptool --chip esp32s3 write-flash 0x0 mess-o-touch43-factory.bin
 Ohne eigene `include/secrets.h` enthält diese Firmware keine WLAN-Daten; das WLAN wird dann am
 Touchscreen eingerichtet.
 
-### 3.4 SD-Karte
+### 3.4 Updates über WLAN (OTA)
+Nach dem ersten Flashen per Kabel geht jedes weitere Update ohne Kabel. Voraussetzung ist eine
+Zeile `OTA;Passwort` in der `wifi.txt` (siehe [Abschnitt 6](#6-dateien-auf-der-sd-karte)). Ohne
+diese Zeile sind Updates über WLAN gesperrt. Das Passwort wird im internen Speicher gemerkt und
+gilt auch ohne SD-Karte weiter.
+
+**Über die Webseite:** `http://oeltank.local/update` öffnen (oder unten auf der Startseite
+„Firmware-Update“), die **`firmware.bin`** aus dem GitHub-Download wählen (nicht die
+`factory.bin`), Passwort eingeben, „Hochladen und installieren“. Das Display zeigt den
+Fortschritt, danach startet das Gerät neu. Ist die Datei beschädigt, bleibt die alte Firmware
+aktiv (zwei Programmbereiche im Flash).
+
+**Aus VS Code:** `local_ota.ini.example` als `local_ota.ini` speichern und das Passwort eintragen.
+Danach lädt **→ (Upload)** die Firmware über WLAN statt über USB hoch. Die Datei ist von Git
+ausgeschlossen. Zum Flashen per Kabel die Datei umbenennen.
+
+> Das Passwort wird im Heimnetz unverschlüsselt (HTTP) übertragen. Das Gerät deshalb nicht ins
+> Internet freigeben. Nach einem falschen Passwort ist das Update 3 Sekunden gesperrt.
+
+### 3.5 SD-Karte
 FAT32-formatierte Karte einstecken. Eine vorhandene Karte aus V5/V6 kann weiterverwendet
 werden: `config.csv` und `measurements.csv` werden übernommen, der Verlauf ist sofort sichtbar.
 Optional eine eigene `index.html` ins Hauptverzeichnis legen (siehe [Abschnitt 5](#5-weboberfläche-und-schnittstelle)).
 
-### 3.5 Kalibrieren
+### 3.6 Kalibrieren
 Am einfachsten am Display unter *Einstellungen → Tank & Kalibrierung*:
 - Tankinhalt in Litern eintragen.
 - Abstand bei vollem und leerem Tank in mm eintragen, **oder** bei vollem Tank (direkt nach dem
@@ -201,11 +220,16 @@ einem Tagesmittel unter 15 °C zählt 20 °C minus Tagesmittel):
 2. Für die nächsten Tage nimmt es die Gradtage aus
    - den **Wetterdaten** von [Open-Meteo](https://open-meteo.com) (kostenlos, ohne Anmeldung) für
      die **Postleitzahl** aus den Einstellungen (Standard 38364): gemessene Temperaturen der
-     letzten 92 Tage und Vorhersage der nächsten 16 Tage, abgerufen alle 6 Stunden;
+     letzten 92 Tage und Vorhersage der nächsten 16 Tage, abgerufen stündlich. Kennt Open-Meteo
+     die Postleitzahl nicht, wird der Ortsname beim Verzeichnis [OpenPLZ](https://www.openplzapi.org)
+     nachgeschlagen und der Ort darüber gesucht;
    - danach und ohne Internet oder ohne PLZ aus einem **Monatsprofil** mit langjährigen
      Mittelwerten für Deutschland (Rückfallebene).
 3. Daraus ergibt sich Tag für Tag der Füllstand und damit das Datum für Warnschwelle und leeren
    Tank (bis 2 Jahre voraus). Die Übersicht zeigt z. B. „Prognose: Warnung 14.01.27 · leer 03.03.27“.
+
+Aus denselben Wetterdaten zeigt die Statusleiste die **aktuelle Außentemperatur**, die Karte
+*Verlauf & Prognose* zusätzlich Tiefst- und Höchstwert von heute.
 
 Mit jeder Heizperiode wird der gelernte Faktor genauer. Standort, letzter Abruf und Faktor
 stehen unter *Einstellungen → Verlauf & Prognose*. Die Abfrage läuft im Hintergrund und bremst
@@ -228,6 +252,8 @@ Erreichbar unter `http://oeltank.local` oder über die IP-Adresse (steht unter *
 | `/api/config` | POST | Kalibrierung setzen: `full`, `empty`, `capacity` (Tankinhalt 1–100.000 l) |
 | `/api/history?hours=168` | GET | Verlauf als JSON `[[Unix-Zeit, Prozent, Liter], …]` |
 | `/measurements.csv` | GET | Messwerte herunterladen |
+| `/update` | GET | Seite für das Firmware-Update über WLAN |
+| `/api/update` | POST | Firmware hochladen (Formular-Upload, Passwort im Header `X-OTA-Password`) |
 
 Beispiel `/api/status`:
 ```json
@@ -235,13 +261,17 @@ Beispiel `/api/status`:
  "capacity":4400,"distFull":400,"distEmpty":1200,"time":"27.11.2026 14:05:00",
  "rssi":-61,"sd":true,"uptime":3600,
  "state":"Füllstand OK","level":1,"warnPct":10,"critPct":5,"avgPerDay":12.40,
- "forecastWarn":"14.01.2027","forecastEmpty":"03.03.2027","forecastSource":"Wetterdaten Schöningen"}
+ "forecastWarn":"14.01.2027","forecastEmpty":"03.03.2027","forecastSource":"Wetterdaten Schöningen",
+ "outdoorTemp":3.2,"tempMin":-1.0,"tempMax":5.4,
+ "resetReason":"Einschalten/Reset-Taste","boots":3,"crashes":0,"ota":true}
 ```
 
 Die Webseite wird nur an einer Stelle gepflegt: **`4SD/index.html`**. Beim Build erzeugt
 `tools/embed_html.py` daraus automatisch `include/web_page.h` (wie in V6).
 
 `level`: 0 = wartet auf Messung, 1 = OK, 2 = Warnung, 3 = kritisch, 4 = Sensorfehler.
+`outdoorTemp`, `tempMin`, `tempMax` sind `null` ohne Wetterdaten. `boots` und `crashes` zählen die
+Starts bzw. Abstürze (Absturz, Watchdog, Unterspannung) seit dem letzten Firmware-Update.
 `forecastWarn`/`forecastEmpty` sind leer, solange es noch keine Prognose gibt oder die Schwelle
 schon erreicht ist.
 
@@ -291,6 +321,8 @@ Beim Start werden die letzten 90 Tage für das Diagramm eingelesen.
 # Heimnetz
 FRITZ!Box 7590 XY;MeinGeheimesPasswort
 Keller-Repeater;NochEinPasswort
+# Passwort für Firmware-Updates über WLAN (kein WLAN-Netz)
+OTA;EinAnderesPasswort
 ```
 Die Datei wird bei jedem Start gelesen: Neue Netze kommen dazu, bei bekannten Netzen wird das
 Passwort aktualisiert. Sie bleibt auf der Karte, damit du sie bei einem neuen Passwort einfach
@@ -305,6 +337,7 @@ wurde, aber noch in `wifi.txt` steht, ist nach dem nächsten Start wieder da.
 
 ```
 platformio.ini              Board, Plattform, Bibliotheken
+local_ota.ini.example       Vorlage für das Flashen über WLAN aus VS Code
 include/
   lv_conf.h                 LVGL-Konfiguration (Farbtiefe, Schriften, Widgets)
   secrets.example.h         Vorlage für WLAN-Zugangsdaten
@@ -326,6 +359,8 @@ src/
     storage.*               SD-Karte, measurements.csv, Verlauf im Speicher, Verbrauch
     net.*                   WLAN (mehrere Netze), NTP-Zeit, mDNS
     web.*                   Webserver und JSON-Schnittstelle
+    ota.*                   Firmware-Update über WLAN (ArduinoOTA, Passwort aus wifi.txt)
+    sysinfo.*               Neustart-Grund und Zähler (Abstürze erkennen)
     power.*                 Ruhemodus, Aufwecken per Touch, Blinken
     forecast.*              Verbrauchsprognose (Gradtage, Wetterdaten, Monatsprofil)
   ui/
@@ -381,6 +416,8 @@ Firmware-Version in `src/app/settings.h` (`FW_VERSION`) bei Änderungen hochzäh
 | Bild wandert oder flackert bei WLAN-Verkehr | `LCD_PCLK_HZ` in `board.h` verringern |
 | Prognose zeigt „Monatsprofil“ statt Wetterdaten | kein Internet, keine/falsche PLZ; Meldung steht unter *Einstellungen → Verlauf & Prognose* |
 | „Prognose: noch zu wenig Verlaufsdaten“ | erst ab 7 Tagen Verlauf in der Heizperiode; danach bleibt der gelernte Wert erhalten |
+| Display blendet auf, Statusleiste springt von „offline“ auf WLAN | Das Gerät ist neu gestartet. Grund und Zahl der Abstürze stehen unter *Einstellungen → Info* bzw. in `/api/status` |
+| Update über WLAN gesperrt | Zeile `OTA;Passwort` in `wifi.txt` fehlt; Karte einstecken und neu starten |
 | Upload schlägt fehl | BOOT-Taste halten, RESET kurz drücken, BOOT loslassen, erneut hochladen |
 
 ---

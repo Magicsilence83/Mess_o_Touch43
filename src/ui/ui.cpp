@@ -5,9 +5,11 @@
 #include "../app/forecast.h"
 #include "../app/level.h"
 #include "../app/net.h"
+#include "../app/ota.h"
 #include "../app/power.h"
 #include "../app/settings.h"
 #include "../app/storage.h"
+#include "../app/sysinfo.h"
 #include "../board/board.h"
 
 namespace {
@@ -26,7 +28,8 @@ constexpr int TAB_H = 64;
 
 // ---------- Objekte ----------
 lv_obj_t *scrMain, *scrIdle;
-lv_obj_t *lblClock, *lblWifi, *lblSd, *lblSensor;
+lv_obj_t *lblClock, *lblWifi, *lblSd, *lblSensor, *lblWeather;
+lv_obj_t *updateBox = nullptr, *updateLbl, *updateBar;
 lv_obj_t *tankBar, *tankWarnLine, *lblPct, *lblLiters, *lblOf, *chip, *chipLbl, *lblInfo;
 lv_obj_t *chart, *rangeBtns, *lblChartInfo;
 lv_chart_series_t *ser, *serFc;
@@ -238,6 +241,8 @@ void buildStatusBar(lv_obj_t *scr) {
 
     lv_obj_t *title = label(bar, &font_de_20, C_TEXT, LV_SYMBOL_HOME "  Heizöl");
     lv_obj_align(title, LV_ALIGN_LEFT_MID, 0, 0);
+    lblWeather = label(bar, &font_de_20, C_MUTED, "");
+    lv_obj_align_to(lblWeather, title, LV_ALIGN_OUT_RIGHT_MID, 22, 0);
     lblClock = label(bar, &font_de_20, C_TEXT, "--:--");
     lv_obj_align(lblClock, LV_ALIGN_CENTER, 0, 0);
     lblWifi = label(bar, &font_de_20, C_MUTED, LV_SYMBOL_WIFI);
@@ -781,9 +786,19 @@ void updateSysInfo() {
     t += "Adresse: http://" + net::ip() + "  ·  http://" + String(HOSTNAME) + ".local\n";
     t += "SD-Karte: " + (storage::sdOk() ? fmtNum(storage::sdFreeBytes() / 1048576.0, 0) + " MB frei" : String("nicht gefunden")) + "\n";
     t += "Verlaufswerte: " + String((unsigned)storage::historyCount()) + "  ·  Laufzeit " + up + "\n";
-    t += "Freier Speicher: " + String(ESP.getFreeHeap() / 1024) + " kB intern, " + String(ESP.getFreePsram() / 1024) + " kB PSRAM";
+    t += "Freier Speicher: " + String(ESP.getFreeHeap() / 1024) + " kB intern, " + String(ESP.getFreePsram() / 1024) + " kB PSRAM\n";
+    t += String("Letzter Neustart: ") + sysinfo::resetReason() + "\n";
+    t += "Starts seit Update: " + String(sysinfo::bootCount()) + ", davon Abstürze: " + String(sysinfo::crashCount()) + "\n";
+    t += String("Update über WLAN: ") + (ota::enabled() ? "bereit (http://" HOSTNAME "/update)" : "aus, Zeile OTA;Passwort in wifi.txt fehlt");
     setText(lblSysInfo, t);
-    setText(lblForecast, forecast::statusText() + "\nOhne PLZ oder Internet rechnet die Prognose mit einem Monatsprofil.");
+    String fc = forecast::statusText();
+    float tNow, tMin, tMax;
+    if (forecast::weatherNow(tNow, tMin, tMax)) {
+        fc += "\nAußen";
+        if (!isnan(tNow)) fc += " " + fmtNum(tNow, 1) + " °C";
+        if (!isnan(tMin) && !isnan(tMax)) fc += ", heute " + fmtNum(tMin, 0) + " bis " + fmtNum(tMax, 0) + " °C";
+    }
+    setText(lblForecast, fc + "\nOhne PLZ oder Internet rechnet die Prognose mit einem Monatsprofil.");
 }
 
 // ---------- WLAN-Dialog ----------
@@ -934,6 +949,9 @@ void updateStatusBar() {
         setText(lblWifi, LV_SYMBOL_WIFI " offline");
         setTextColor(lblWifi, C_MUTED);
     }
+    float tNow, tMin, tMax;
+    if (forecast::weatherNow(tNow, tMin, tMax) && !isnan(tNow)) setText(lblWeather, "Außen " + fmtNum(tNow, 1) + " °C");
+    else setText(lblWeather, "");
     setTextColor(lblSd, storage::sdOk() ? C_OK : C_CRIT);
     LevelState st = level::state();
     setTextColor(lblSensor, st == LevelState::SensorError ? C_CRIT : st == LevelState::Unknown ? C_MUTED : C_OK);
@@ -1002,6 +1020,36 @@ void loop() {
         if (now - lastInfo > 2000) { lastInfo = now; updateSysInfo(); }
     }
     if (now - lastChart > 60000) { lastChart = now; updateChart(); }
+}
+
+void showUpdate(int pct, const char *text) {
+    if (!updateBox) {
+        updateBox = lv_obj_create(lv_layer_top());
+        lv_obj_set_size(updateBox, 520, 170);
+        lv_obj_center(updateBox);
+        lv_obj_set_style_bg_color(updateBox, C_CARD, 0);
+        lv_obj_set_style_border_color(updateBox, C_WARN, 0);
+        lv_obj_set_style_border_width(updateBox, 2, 0);
+        lv_obj_set_style_radius(updateBox, 16, 0);
+        lv_obj_clear_flag(updateBox, LV_OBJ_FLAG_SCROLLABLE);
+        updateLbl = label(updateBox, &font_de_20, C_TEXT, "");
+        lv_obj_set_style_text_align(updateLbl, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_align(updateLbl, LV_ALIGN_TOP_MID, 0, 10);
+        updateBar = lv_bar_create(updateBox);
+        lv_obj_set_size(updateBar, 440, 24);
+        lv_obj_align(updateBar, LV_ALIGN_BOTTOM_MID, 0, -16);
+        lv_bar_set_range(updateBar, 0, 100);
+    }
+    if (pct < 0) {
+        setText(updateLbl, String(LV_SYMBOL_WARNING "  ") + text);
+        setTextColor(updateLbl, C_CRIT);
+        lv_obj_del_delayed(updateBox, 8000);
+        updateBox = nullptr;  // nächstes Update baut die Anzeige neu auf
+    } else {
+        setText(updateLbl, String(LV_SYMBOL_DOWNLOAD "  ") + text + "\n" + String(pct) + " %  ·  bitte nicht ausschalten");
+        lv_bar_set_value(updateBar, pct, LV_ANIM_OFF);
+    }
+    lv_refr_now(nullptr);  // Update blockiert die Hauptschleife, daher sofort zeichnen
 }
 
 void showIdle(bool idle) {

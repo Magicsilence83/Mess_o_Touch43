@@ -36,6 +36,10 @@ String statusText();             // für die Info-Karte (Standort, letzter Abruf
 void locationChanged();          // nach Änderung der PLZ: Standort neu suchen
 void requestRecalc();            // nach geänderten Schwellen neu rechnen
 
+// Außentemperatur aus den Wetterdaten (stündlich abgerufen). false = keine Wetterdaten.
+// Einzelne Werte können NAN sein.
+bool weatherNow(float &current, float &todayMin, float &todayMax);
+
 // Vorhergesagter Füllstand in Prozent in `day` Tagen (0 = heute). < 0, wenn keine Prognose.
 float projectedPct(int day);
 constexpr int MAX_DAYS = 730;
