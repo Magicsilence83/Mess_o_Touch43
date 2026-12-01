@@ -82,11 +82,11 @@ void handleStatus() {
              "\"state\":\"%s\",\"level\":%d,\"warnPct\":%u,\"critPct\":%u,\"avgPerDay\":%.2f,"
              "\"forecastWarn\":\"%s\",\"forecastEmpty\":\"%s\",\"forecastSource\":\"%s\","
              "\"outdoorTemp\":%s,\"tempMin\":%s,\"tempMax\":%s,"
-             "\"resetReason\":\"%s\",\"boots\":%lu,\"crashes\":%lu,\"ota\":%s}",
+             "\"build\":\"%s\",\"resetReason\":\"%s\",\"boots\":%lu,\"crashes\":%lu,\"ota\":%s}",
              FW_VERSION, r.valid ? "true" : "false", r.distance, r.pct, r.liters, s.capacityL, s.distFullMm,
              s.distEmptyMm, ts, net::rssi(), storage::sdOk() ? "true" : "false", (unsigned long)(millis() / 1000),
              level::stateText(level::state()), (int)level::state(), s.warnPct, s.critPct, storage::avgPerDay(7),
-             dWarn, dEmpty, forecast::sourceText(), sNow, sMin, sMax, sysinfo::resetReason(),
+             dWarn, dEmpty, forecast::sourceText(), sNow, sMin, sMax, sysinfo::versionText().c_str(), sysinfo::resetReason(),
              (unsigned long)sysinfo::bootCount(), (unsigned long)sysinfo::crashCount(), ota::enabled() ? "true" : "false");
     if (len < 0 || len >= (int)sizeof(json)) {
         server.send(500, "text/plain", "Status zu lang");

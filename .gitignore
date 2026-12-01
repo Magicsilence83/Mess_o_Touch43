@@ -5,3 +5,4 @@
 include/secrets.h
 include/web_page.h
 local_*.ini
+include/version_info.h

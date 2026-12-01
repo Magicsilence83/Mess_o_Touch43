@@ -747,7 +747,7 @@ void buildSettings(lv_obj_t *tab) {
     button(c, LV_SYMBOL_PLUS "  Netzwerk hinzufügen", openWifiModal);
     rebuildWifiList();
 
-    c = card(tab, "Info");
+    c = card(tab, "Info & Version");
     lblSysInfo = label(c, &font_de_20, C_MUTED, "");
     lv_obj_set_style_text_line_space(lblSysInfo, 6, 0);
 
@@ -781,7 +781,7 @@ void updateSysInfo() {
     uint32_t s = millis() / 1000;
     snprintf(up, sizeof(up), "%lu T %02lu:%02lu", (unsigned long)(s / 86400), (unsigned long)(s / 3600 % 24),
              (unsigned long)(s / 60 % 60));
-    String t = "Firmware " FW_VERSION "\n";
+    String t = "Firmware " + sysinfo::versionText() + "\n";
     t += "WLAN: " + (net::connected() ? net::ssid() + " (" + String(net::rssi()) + " dBm)" : String("nicht verbunden")) + "\n";
     t += "Adresse: http://" + net::ip() + "  ·  http://" + String(HOSTNAME) + ".local\n";
     t += "SD-Karte: " + (storage::sdOk() ? fmtNum(storage::sdFreeBytes() / 1048576.0, 0) + " MB frei" : String("nicht gefunden")) + "\n";

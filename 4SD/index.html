@@ -75,7 +75,7 @@
     try {
       const r = await fetch('/api/status', { cache: 'no-store' });
       const s = await r.json();
-      $('ver').textContent = s.version;
+      $('ver').textContent = s.build || s.version;
       $('rssi').textContent = s.rssi;
       $('sd').textContent = s.sd ? 'ok' : 'Fehler';
       $('cap').textContent = s.capacity.toFixed(0);

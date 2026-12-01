@@ -2,6 +2,13 @@
 #include <Preferences.h>
 #include <esp_app_desc.h>
 #include <esp_system.h>
+#include "settings.h"
+#if __has_include("version_info.h")
+#include "version_info.h"  // beim Build erzeugt (tools/version.py)
+#else
+#define GIT_REV "unbekannt"
+#define BUILD_DATE __DATE__
+#endif
 
 namespace {
 esp_reset_reason_t reason = ESP_RST_UNKNOWN;
@@ -41,6 +48,7 @@ void begin() {
     p.putUInt("boots", boots);
     if (isCrash(reason)) p.putUInt("crashes", crashes);
     p.end();
+    Serial.printf("[SYS] Version %s\n", versionText().c_str());
     Serial.printf("[SYS] Neustart-Grund: %s, Start %lu seit Update, davon %lu Abstürze\n", resetReason(),
                   (unsigned long)boots, (unsigned long)crashes);
 }
@@ -67,4 +75,7 @@ const char *resetReason() {
 bool lastWasCrash() { return isCrash(reason); }
 uint32_t bootCount() { return boots; }
 uint32_t crashCount() { return crashes; }
+const char *gitRev() { return GIT_REV; }
+const char *buildDate() { return BUILD_DATE; }
+String versionText() { return String(FW_VERSION " (") + GIT_REV + ", " + BUILD_DATE + ")"; }
 }  // namespace sysinfo

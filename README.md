@@ -262,7 +262,7 @@ Beispiel `/api/status`:
  "rssi":-61,"sd":true,"uptime":3600,
  "state":"Füllstand OK","level":1,"warnPct":10,"critPct":5,"avgPerDay":12.40,
  "forecastWarn":"14.01.2027","forecastEmpty":"03.03.2027","forecastSource":"Wetterdaten Schöningen",
- "outdoorTemp":3.2,"tempMin":-1.0,"tempMax":5.4,
+ "build":"T1.2 (6b2d2e7, 01.12.2026)","outdoorTemp":3.2,"tempMin":-1.0,"tempMax":5.4,
  "resetReason":"Einschalten/Reset-Taste","boots":3,"crashes":0,"ota":true}
 ```
 
@@ -342,8 +342,10 @@ include/
   lv_conf.h                 LVGL-Konfiguration (Farbtiefe, Schriften, Widgets)
   secrets.example.h         Vorlage für WLAN-Zugangsdaten
 4SD/index.html              Webseite (wird in die Firmware eingebettet)
+CHANGELOG.md                Änderungen je Firmware-Version
 tools/
   embed_html.py             erzeugt include/web_page.h beim Build
+  version.py                erzeugt include/version_info.h (Git-Stand, Build-Datum)
   gen_fonts.sh              erzeugt die Schriften neu (nur bei Bedarf)
 src/
   main.cpp                  setup() und loop(): ruft nur die Module auf
