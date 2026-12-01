@@ -163,13 +163,14 @@ void markDirty(uint8_t what) {
     if (loadingFields || (dirty & what)) return;
     dirty |= what;
     lv_obj_clear_flag(saveBar, LV_OBJ_FLAG_HIDDEN);
-    setSettingsPad(settingsBottomPad());
+    // bei offener Tastatur bleibt deren Abstand, sonst springt das Eingabefeld weg
+    if (lv_obj_has_flag(kb, LV_OBJ_FLAG_HIDDEN)) setSettingsPad(settingsBottomPad());
 }
 
 void clearDirty() {
     dirty = 0;
     lv_obj_add_flag(saveBar, LV_OBJ_FLAG_HIDDEN);
-    setSettingsPad(settingsBottomPad());
+    if (lv_obj_has_flag(kb, LV_OBJ_FLAG_HIDDEN)) setSettingsPad(settingsBottomPad());
 }
 
 // ---------- Bildschirmtastatur ----------
