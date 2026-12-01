@@ -2,6 +2,7 @@
 #include "web.h"
 #include <WebServer.h>
 #include <sys/stat.h>
+#include "forecast.h"
 #include "level.h"
 #include "net.h"
 #include "settings.h"
@@ -44,20 +45,61 @@ void handleStatus() {
         localtime_r(&now, &tm);
         strftime(ts, sizeof(ts), "%d.%m.%Y %H:%M:%S", &tm);
     }
-    char json[480];
-    // Felder 1:1 wie V6, ergänzt um state, warnPct, critPct, avgPerDay
-    snprintf(json, sizeof(json),
+    // Prognose als Datum (leer = keine Prognose bzw. Schwelle schon erreicht oder > 2 Jahre)
+    const forecast::Result &fc = forecast::current();
+    auto fcDate = [&](int days, char *out, size_t len) {
+        out[0] = 0;
+        if (!fc.valid || days < 0) return;
+        time_t t = time(nullptr) + (time_t)days * 86400;
+        struct tm tm;
+        localtime_r(&t, &tm);
+        strftime(out, len, "%d.%m.%Y", &tm);
+    };
+    char dWarn[12], dEmpty[12];
+    fcDate(fc.daysToWarn, dWarn, sizeof(dWarn));
+    fcDate(fc.daysToEmpty, dEmpty, sizeof(dEmpty));
+    char json[700];
+    // Felder 1:1 wie V6, ergänzt um state, warnPct, critPct, avgPerDay und die Prognose
+    int len = snprintf(json, sizeof(json),
              "{\"version\":\"%s\",\"valid\":%s,\"distance\":%u,\"percent\":%.1f,\"liters\":%.0f,"
              "\"capacity\":%.0f,\"distFull\":%.0f,\"distEmpty\":%.0f,\"time\":\"%s\","
              "\"rssi\":%d,\"sd\":%s,\"uptime\":%lu,"
-             "\"state\":\"%s\",\"warnPct\":%u,\"critPct\":%u,\"avgPerDay\":%.2f}",
+             "\"state\":\"%s\",\"level\":%d,\"warnPct\":%u,\"critPct\":%u,\"avgPerDay\":%.2f,"
+             "\"forecastWarn\":\"%s\",\"forecastEmpty\":\"%s\",\"forecastSource\":\"%s\"}",
              FW_VERSION, r.valid ? "true" : "false", r.distance, r.pct, r.liters, s.capacityL, s.distFullMm,
              s.distEmptyMm, ts, net::rssi(), storage::sdOk() ? "true" : "false", (unsigned long)(millis() / 1000),
-             level::stateText(level::state()), s.warnPct, s.critPct, storage::avgPerDay(7));
+             level::stateText(level::state()), (int)level::state(), s.warnPct, s.critPct, storage::avgPerDay(7),
+             dWarn, dEmpty, forecast::sourceText());
+    if (len < 0 || len >= (int)sizeof(json)) {
+        server.send(500, "text/plain", "Status zu lang");
+        return;
+    }
     server.send(200, "application/json", json);
 }
 
+// Schutz vor fremden Webseiten (CSRF und DNS-Rebinding): Eine Seite aus dem Internet, die im
+// Browser eines Geräts im Heimnetz geöffnet ist, könnte sonst per Formular die Kalibrierung
+// verstellen. Erlaubt sind nur Anfragen an die eigene Adresse (Host) und, falls der Browser
+// einen Origin mitschickt, nur von der eigenen Webseite. Werkzeuge wie curl senden keinen
+// Origin und funktionieren weiterhin.
+bool requestFromOwnPage() {
+    String host = server.hostHeader();
+    host.toLowerCase();
+    int colon = host.indexOf(':');
+    String hostOnly = colon >= 0 ? host.substring(0, colon) : host;
+    bool hostOk = hostOnly == net::ip() || hostOnly == HOSTNAME ".local" || hostOnly == HOSTNAME;
+    if (!hostOk) return false;
+    if (!server.hasHeader("Origin")) return true;
+    String origin = server.header("Origin");
+    origin.toLowerCase();
+    return origin == "http://" + host;
+}
+
 void handleConfigPost() {
+    if (!requestFromOwnPage()) {
+        server.send(403, "text/plain", "Aenderungen sind nur ueber die Webseite des Geraets erlaubt");
+        return;
+    }
     if (!server.hasArg("full") || !server.hasArg("empty") || !server.hasArg("capacity")) {
         server.send(400, "text/plain", "Parameter full, empty, capacity fehlen");
         return;
@@ -67,7 +109,7 @@ void handleConfigPost() {
     c.distEmptyMm = server.arg("empty").toFloat();
     c.capacityL = server.arg("capacity").toFloat();
     if (!settings::tankValid(c)) {
-        server.send(400, "text/plain", "Ungueltige Werte (leer muss mind. 50 mm groesser als voll sein)");
+        server.send(400, "text/plain", "Ungueltige Werte (leer muss mind. 50 mm groesser als voll sein, Tankinhalt 1 bis 100000 l)");
         return;
     }
     settings::get() = c;
@@ -98,6 +140,8 @@ void handleHistory() {
 
 namespace web {
 void begin() {
+    static const char *headers[] = {"Origin"};
+    server.collectHeaders(headers, 1);
     server.on("/", HTTP_GET, handleRoot);
     server.on("/api/status", HTTP_GET, handleStatus);
     server.on("/api/config", HTTP_POST, handleConfigPost);

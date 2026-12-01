@@ -6,6 +6,7 @@
 // ersetzt: Tippen weckt das Display, im Ruhemodus blinkt es bei niedrigem Füllstand.
 #include <Arduino.h>
 #include <Wire.h>
+#include "app/forecast.h"
 #include "app/level.h"
 #include "app/net.h"
 #include "app/power.h"
@@ -17,6 +18,10 @@
 #include "board/display.h"
 #include "ui/ui.h"
 
+namespace {
+bool hasDisplay = false;
+}
+
 void setup() {
     Serial.begin(115200);
     delay(200);
@@ -25,13 +30,24 @@ void setup() {
     Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, I2C_FREQ_HZ);
     if (!ch422g::begin()) Serial.println("[IO] CH422G antwortet nicht");
 
+    // Zeitzone sofort setzen: der Verlauf auf der SD-Karte steht in Ortszeit und wird
+    // in storage::begin() umgerechnet (NTP kommt erst später mit dem WLAN).
+    setenv("TZ", TZ_EU_BERLIN, 1);
+    tzset();
+
     storage::begin();   // vor settings::load(), damit eine V5-config.csv übernommen werden kann
     settings::load();
     level::begin();
+    forecast::begin();
 
-    display::begin();
-    ui::begin();
-    power::begin();
+    // Ohne Display laufen Messung, SD-Protokoll und Webseite trotzdem weiter.
+    hasDisplay = display::begin();
+    if (hasDisplay) {
+        ui::begin();
+        power::begin();
+    } else {
+        Serial.println("[LCD] Display-Start fehlgeschlagen, weiter ohne Anzeige");
+    }
 
     net::begin();
     web::begin();
@@ -40,10 +56,13 @@ void setup() {
 void loop() {
     level::loop();
     storage::loop();
+    forecast::loop();
     net::loop();
     web::loop();
-    power::loop();
-    ui::loop();
-    display::loop();
+    if (hasDisplay) {
+        power::loop();
+        ui::loop();
+        display::loop();
+    }
     delay(5);
 }

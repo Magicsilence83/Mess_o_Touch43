@@ -14,8 +14,8 @@ struct Reading {
 
 namespace level {
 void begin();
-void loop();                 // misst alle 5 s (wie V6)
-void measureNow();           // z. B. nach neuer Kalibrierung
+void loop();                 // misst alle 5 s (wie V6), eine Einzelmessung pro Aufruf
+void measureNow();           // nach neuer Kalibrierung: sofort umrechnen und neu messen (blockiert nicht)
 const Reading &current();
 bool sensorFound();
 LevelState state();

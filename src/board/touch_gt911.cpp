@@ -63,8 +63,9 @@ uint8_t address() { return addr; }
 bool read(uint16_t &x, uint16_t &y) {
     if (!addr) return false;
     uint8_t status = 0;
-    if (!readReg(0x814E, &status, 1)) return false;
-    if (!(status & 0x80)) {  // noch keine neuen Daten: letzten Zustand halten
+    // Lesefehler (z. B. Störung auf dem mit dem TOF10120 geteilten Bus) oder noch keine
+    // neuen Daten: letzten Zustand halten, sonst bricht eine Wischgeste ab und springt nach (0,0)
+    if (!readReg(0x814E, &status, 1) || !(status & 0x80)) {
         x = lastX; y = lastY;
         return lastPressed;
     }
@@ -90,6 +91,9 @@ bool read(uint16_t &x, uint16_t &y) {
             x = min<uint32_t>(rx, LCD_H_RES - 1);
             y = min<uint32_t>(ry, LCD_V_RES - 1);
             pressed = true;
+        } else {
+            x = lastX; y = lastY;
+            pressed = lastPressed;  // Lesefehler: Zustand halten
         }
     }
     uint8_t zero = 0;

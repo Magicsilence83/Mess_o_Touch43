@@ -1,8 +1,11 @@
 #pragma once
 #include <Arduino.h>
 
-#define FW_VERSION "T1.0"   // "T" = Touch-Variante, unabhängig von der V6-Nummerierung
+#define FW_VERSION "T1.1"   // "T" = Touch-Variante, unabhängig von der V6-Nummerierung
 #define HOSTNAME "oeltank"  // http://oeltank.local (wie V5/V6)
+// Europa/Berlin inkl. Sommerzeit (wie V6). Wird schon vor dem Laden des Verlaufs gesetzt.
+#define TZ_EU_BERLIN "CET-1CEST,M3.5.0,M10.5.0/3"
+#define CAPACITY_MAX_L 100000.0f  // Obergrenze für den Tankinhalt (Plausibilitätsprüfung)
 
 struct Settings {
     // Tankkalibrierung, wie V6 in config.csv: voll,leer,Tankinhalt
@@ -14,14 +17,26 @@ struct Settings {
     uint8_t critPct = 5;          // V6: schnelles LED-Blinken unter 5 %
     uint16_t idleTimeoutS = 30;   // V6: Display 30 s an
     bool blinkInIdle = true;
+    // Verlauf und Prognose
+    bool chartLiters = false;     // Diagramm-Achse in Litern statt Prozent
+    bool chartThresholds = true;  // Warn- und kritische Schwelle als Linien im Diagramm
+    char plz[6] = "38364";        // Postleitzahl für die Wetterdaten der Prognose ("" = nur Monatsprofil)
 };
 
 namespace settings {
 Settings &get();
-// Plausibilitätsprüfung wie V6: leer mindestens 50 mm größer als voll, im Sensorbereich
+// Plausibilitätsprüfung wie V6: leer mindestens 50 mm größer als voll, im Sensorbereich,
+// dazu Tankinhalt zwischen 1 und CAPACITY_MAX_L Litern
 bool tankValid(const Settings &s);
+// config.csv (eine Zeile, ohne Kopfzeile). Die ersten drei Spalten sind wie bei V6:
+//   voll,leer,Tankinhalt,warnung_pct,kritisch_pct,ruhemodus_s,blinken,diagramm_liter,diagramm_schwellen,plz
+//   z. B. 400.0,1200.0,4400.0,10,5,30,1,0,1,38364
+// Fehlende Spalten (z. B. eine V6-Datei) behalten ihren bisherigen Wert.
 // Laden: config.csv auf der SD-Karte hat Vorrang (wie V6), sonst Kopie aus dem NVS
 void load();
 // Speichern: NVS + config.csv (überschreiben)
 void save();
+// Zählt bei jedem save() hoch. Die Oberfläche erkennt daran Änderungen, die z. B. über die
+// Webseite gemacht wurden, und lädt ihre Eingabefelder neu.
+uint32_t revision();
 }

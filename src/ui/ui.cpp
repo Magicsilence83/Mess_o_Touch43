@@ -2,6 +2,7 @@
 #include "ui.h"
 #include <Arduino.h>
 #include <time.h>
+#include "../app/forecast.h"
 #include "../app/level.h"
 #include "../app/net.h"
 #include "../app/power.h"
@@ -28,17 +29,37 @@ lv_obj_t *scrMain, *scrIdle;
 lv_obj_t *lblClock, *lblWifi, *lblSd, *lblSensor;
 lv_obj_t *tankBar, *tankWarnLine, *lblPct, *lblLiters, *lblOf, *chip, *chipLbl, *lblInfo;
 lv_obj_t *chart, *rangeBtns, *lblChartInfo;
-lv_chart_series_t *ser;
+lv_chart_series_t *ser, *serFc;
 lv_obj_t *idlePct, *idleState, *idleClock;
 lv_obj_t *kb;
-lv_obj_t *settingsTab;
+lv_obj_t *tabview, *settingsTab;
+lv_obj_t *saveBar;
 lv_obj_t *taTank, *taFull, *taEmpty, *slWarn, *slCrit, *slIdle, *lblWarn, *lblCrit, *lblIdle, *swBlink;
+lv_obj_t *swChartLiters, *swChartThresh, *taPlz, *lblForecast;
 lv_obj_t *wifiList, *lblSysInfo;
 lv_obj_t *wifiModal = nullptr, *scanList, *taSsid, *taPass, *lblScan;
+uint32_t scanRetryAt = 0;  // 0 = kein erneuter Scan geplant
+
+// Ungespeicherte Änderungen im Einstellungsreiter (je Karte getrennt, damit eine Änderung
+// über die Webseite die nicht bearbeiteten Felder trotzdem aktualisieren kann)
+enum : uint8_t { DIRTY_TANK = 1, DIRTY_DISPLAY = 2 };
+uint8_t dirty = 0;
+bool loadingFields = false;   // Felder werden gerade per Programm gefüllt -> nicht "geändert"
+uint32_t shownRevision = 0;   // settings::revision(), auf dem die Felder beruhen
+
+constexpr int TAB_SETTINGS = 2;
+constexpr int SAVE_BAR_H = 64;
 
 constexpr int CHART_POINTS = 240;
-lv_coord_t chartData[CHART_POINTS];
-const uint32_t RANGE_HOURS[] = {24, 24 * 7, 24 * 30, 24 * 90};
+lv_coord_t chartData[CHART_POINTS], chartFc[CHART_POINTS];
+// Zeiträume des Verlaufs. Die Anzahl Beschriftungen ist so gewählt, dass sie auf glatte Werte
+// fallen: 24 h -> alle 6 h, 7 Tage -> täglich, 30 Tage -> alle 5 Tage, 90 Tage und Prognose -> alle 15 Tage
+struct Range {
+    uint32_t pastH, futureH;
+    uint8_t ticks;
+};
+const Range RANGES[] = {{24, 0, 5}, {24 * 7, 0, 8}, {24 * 30, 0, 7}, {24 * 90, 0, 7}, {24 * 30, 24 * 90, 9}};
+constexpr int RANGE_FORECAST = 4;
 int rangeIdx = 1;
 
 // ---------- Hilfen ----------
@@ -59,11 +80,27 @@ String fmtNum(float v, int decimals) {
     return (neg ? "-" : "") + grouped + (decimals > 0 ? "," + frac : "");
 }
 
+// Text nur setzen, wenn er sich ändert: lv_label_set_text zeichnet sonst jedes Mal neu
+// (bei der 128-px-Prozentzahl spürbar).
+void setText(lv_obj_t *l, const char *text) {
+    if (strcmp(lv_label_get_text(l), text) != 0) lv_label_set_text(l, text);
+}
+void setText(lv_obj_t *l, const String &text) { setText(l, text.c_str()); }
+
+// Textfarbe nur setzen, wenn sie sich ändert (sonst wird das Objekt neu gezeichnet)
+void setTextColor(lv_obj_t *o, lv_color_t c) {
+    if (lv_obj_get_style_text_color(o, 0).full != c.full) lv_obj_set_style_text_color(o, c, 0);
+}
+void setBgColor(lv_obj_t *o, lv_color_t c, lv_style_selector_t sel = 0) {
+    if (lv_obj_get_style_bg_color(o, sel).full != c.full) lv_obj_set_style_bg_color(o, c, sel);
+}
+
 lv_color_t stateColor(LevelState st) {
     switch (st) {
         case LevelState::Ok: return C_OK;
         case LevelState::Warn: return C_WARN;
-        case LevelState::Critical: return C_CRIT;
+        case LevelState::Critical:
+        case LevelState::SensorError: return C_CRIT;
         default: return C_MUTED;
     }
 }
@@ -112,11 +149,34 @@ lv_obj_t *button(lv_obj_t *parent, const char *text, lv_event_cb_t cb, lv_color_
     return b;
 }
 
+// ---------- Ungespeicherte Änderungen ----------
+// Unterer Innenabstand des Einstellungsreiters: Platz für die Speichern-Leiste lassen
+int settingsBottomPad() { return dirty ? SAVE_BAR_H + 16 : 16; }
+
+// Setzt den unteren Innenabstand und hält die (schwebende) Speichern-Leiste am unteren Rand
+void setSettingsPad(int pad) {
+    lv_obj_set_style_pad_bottom(settingsTab, pad, 0);
+    lv_obj_align(saveBar, LV_ALIGN_BOTTOM_MID, 0, pad);
+}
+
+void markDirty(uint8_t what) {
+    if (loadingFields || (dirty & what)) return;
+    dirty |= what;
+    lv_obj_clear_flag(saveBar, LV_OBJ_FLAG_HIDDEN);
+    setSettingsPad(settingsBottomPad());
+}
+
+void clearDirty() {
+    dirty = 0;
+    lv_obj_add_flag(saveBar, LV_OBJ_FLAG_HIDDEN);
+    setSettingsPad(settingsBottomPad());
+}
+
 // ---------- Bildschirmtastatur ----------
 void kbHide() {
     lv_obj_add_flag(kb, LV_OBJ_FLAG_HIDDEN);
     lv_keyboard_set_textarea(kb, nullptr);
-    lv_obj_set_style_pad_bottom(settingsTab, 16, 0);
+    setSettingsPad(settingsBottomPad());
 }
 
 void kbEvent(lv_event_t *e) {
@@ -134,11 +194,15 @@ void taEvent(lv_event_t *e) {
         lv_obj_clear_flag(kb, LV_OBJ_FLAG_HIDDEN);
         lv_obj_move_foreground(kb);
         if (lv_obj_get_screen(ta) == scrMain && !wifiModal) {
-            lv_obj_set_style_pad_bottom(settingsTab, 260, 0);
+            setSettingsPad(260);
             lv_obj_scroll_to_view_recursive(ta, LV_ANIM_ON);
         }
     } else if (code == LV_EVENT_DEFOCUSED) {
         kbHide();
+    } else if (code == LV_EVENT_VALUE_CHANGED && (ta == taTank || ta == taFull || ta == taEmpty)) {
+        markDirty(DIRTY_TANK);
+    } else if (code == LV_EVENT_VALUE_CHANGED && ta == taPlz) {
+        markDirty(DIRTY_DISPLAY);
     }
 }
 
@@ -246,76 +310,138 @@ void buildOverview(lv_obj_t *tab) {
     lv_obj_set_style_text_line_space(lblInfo, 6, 0);
 }
 
+String forecastLine();
+
+String stateLine(LevelState st) {
+    return String(st == LevelState::Ok ? LV_SYMBOL_OK "  " : LV_SYMBOL_WARNING "  ") + level::stateText(st);
+}
+
 void updateOverview() {
     const Reading &r = level::current();
     LevelState st = level::state();
     Settings &s = settings::get();
     lv_color_t col = stateColor(st);
 
-    lv_bar_set_value(tankBar, r.valid ? (int)(r.pct * 10) : 0, LV_ANIM_ON);
-    lv_color_t fill = st == LevelState::Critical ? C_CRIT : st == LevelState::Warn ? C_WARN : C_OIL;
-    lv_obj_set_style_bg_color(tankBar, fill, LV_PART_INDICATOR);
-    lv_obj_set_style_bg_grad_color(tankBar, lv_color_darken(fill, LV_OPA_40), LV_PART_INDICATOR);
+    lv_bar_set_value(tankBar, r.valid ? (int)(r.pct * 10) : 0, LV_ANIM_ON);  // ohne Änderung kein Neuzeichnen
+    static int lastStateIdx = -1;
+    if ((int)st != lastStateIdx) {  // Farben nur bei Zustandswechsel setzen
+        lastStateIdx = (int)st;
+        lv_color_t fill = st == LevelState::Critical ? C_CRIT : st == LevelState::Warn ? C_WARN : C_OIL;
+        lv_obj_set_style_bg_color(tankBar, fill, LV_PART_INDICATOR);
+        lv_obj_set_style_bg_grad_color(tankBar, lv_color_darken(fill, LV_OPA_40), LV_PART_INDICATOR);
+        lv_obj_set_style_text_color(lblPct, st == LevelState::Ok ? C_TEXT : col, 0);
+        lv_obj_set_style_bg_color(chip, col, 0);
+    }
     lv_obj_align_to(tankWarnLine, tankBar, LV_ALIGN_BOTTOM_MID, 0, -6 - (330 - 12) * s.warnPct / 100);
 
     if (r.valid) {
-        lv_label_set_text(lblPct, (fmtNum(r.pct, 1) + " %").c_str());
-        lv_label_set_text(lblLiters, (fmtNum(r.liters, 0) + " l").c_str());
+        setText(lblPct, fmtNum(r.pct, 1) + " %");
+        setText(lblLiters, fmtNum(r.liters, 0) + " l");
     } else {
-        lv_label_set_text(lblPct, "-- %");
-        lv_label_set_text(lblLiters, "– l");
+        setText(lblPct, "-- %");
+        setText(lblLiters, "– l");
     }
-    lv_obj_set_style_text_color(lblPct, st == LevelState::Ok ? C_TEXT : col, 0);
-    lv_label_set_text(lblOf, ("von " + fmtNum(s.capacityL, 0) + " l").c_str());
-    lv_obj_set_style_bg_color(chip, col, 0);
-    String chipText = String(st == LevelState::Ok ? LV_SYMBOL_OK "  " : LV_SYMBOL_WARNING "  ") + level::stateText(st);
-    lv_label_set_text(chipLbl, chipText.c_str());
+    setText(lblOf, "von " + fmtNum(s.capacityL, 0) + " l");
+    setText(chipLbl, stateLine(st));
 
     String info;
     float avg = storage::avgPerDay(7);
-    if (avg > 0) {
-        info += "Ø Verbrauch (7 Tage): " + fmtNum(avg, 1) + " l/Tag\n";
-        if (r.valid) info += "Reicht noch ca. " + fmtNum(r.liters / avg, 0) + " Tage\n";
+    String fl = forecastLine();
+    if (avg > 0 || fl.length()) {
+        info += avg > 0 ? "Ø Verbrauch (7 Tage): " + fmtNum(avg, 1) + " l/Tag\n" : String("Ø Verbrauch: noch keine 7 Tage\n");
+        if (fl.length()) info += "Prognose: " + fl + "\n";
+        else if (r.valid && avg > 0) info += "Reicht noch ca. " + fmtNum(r.liters / avg, 0) + " Tage\n";
     } else {
         info += "Verbrauch: noch zu wenig Verlaufsdaten\n";
     }
     info += "Letzte 24 h: " + fmtNum(storage::consumptionLiters(24), 1) + " l   ·   Abstand: " +
             (r.valid ? fmtNum(r.distance, 0) + " mm" : String("–"));
-    lv_label_set_text(lblInfo, info.c_str());
+    setText(lblInfo, info);
 }
 
 // ---------- Verlauf ----------
+// Prognosedatum in `days` Tagen als "TT.MM.JJ"
+String fcDate(int days) {
+    time_t t = time(nullptr) + (time_t)days * 86400;
+    struct tm tm;
+    localtime_r(&t, &tm);
+    char b[12];
+    strftime(b, sizeof(b), "%d.%m.%y", &tm);
+    return b;
+}
+
+// Kurzfassung der Prognose, z. B. "Warnung 14.01.27 · leer 03.03.27"; "" ohne Prognose
+String forecastLine() {
+    const forecast::Result &f = forecast::current();
+    if (!f.valid) return "";
+    String t;
+    if (!f.warnReached) t += f.daysToWarn > 0 ? "Warnung " + fcDate(f.daysToWarn) : String("Warnung nicht vor 2 Jahren");
+    if (f.warnReached && !f.critReached && f.daysToCrit > 0) t += "Kritisch " + fcDate(f.daysToCrit);
+    if (f.daysToEmpty > 0) t += (t.length() ? "  ·  leer " : "leer ") + fcDate(f.daysToEmpty);
+    return t;
+}
+
 void chartDrawEvent(lv_event_t *e) {
     auto *dsc = lv_event_get_draw_part_dsc(e);
     if (!dsc->text || dsc->part != LV_PART_TICKS) return;
     if (dsc->id == LV_CHART_AXIS_PRIMARY_X) {
-        uint32_t hours = RANGE_HOURS[rangeIdx];
-        int ticks = 5;
-        long ago = (long)hours * (ticks - 1 - dsc->value) / (ticks - 1);
-        if (ago == 0) lv_snprintf(dsc->text, dsc->text_length, "jetzt");
-        else if (hours <= 24) lv_snprintf(dsc->text, dsc->text_length, "-%ld h", ago);
-        else lv_snprintf(dsc->text, dsc->text_length, "-%ld T", ago / 24);
+        const Range &r = RANGES[rangeIdx];
+        long span = r.pastH + r.futureH;
+        long rel = span * dsc->value / (r.ticks - 1) - (long)r.pastH;  // Stunden relativ zu jetzt
+        long a = labs(rel);
+        char sign = rel < 0 ? '-' : '+';
+        if (rel == 0) lv_snprintf(dsc->text, dsc->text_length, "jetzt");
+        else if (span <= 24) lv_snprintf(dsc->text, dsc->text_length, "%c%ld h", sign, a);
+        else lv_snprintf(dsc->text, dsc->text_length, "%c%ld T", sign, (a + 12) / 24);
     } else if (dsc->id == LV_CHART_AXIS_PRIMARY_Y) {
-        lv_snprintf(dsc->text, dsc->text_length, "%d %%", (int)dsc->value);
+        if (settings::get().chartLiters)
+            lv_snprintf(dsc->text, dsc->text_length, "%s l", fmtNum(settings::get().capacityL * dsc->value / 100, 0).c_str());
+        else
+            lv_snprintf(dsc->text, dsc->text_length, "%d %%", (int)dsc->value);
+    }
+}
+
+// Warn- und kritische Schwelle als gestrichelte Linien über das Diagramm zeichnen
+void chartThresholdEvent(lv_event_t *e) {
+    const Settings &s = settings::get();
+    if (!s.chartThresholds) return;
+    lv_draw_ctx_t *ctx = lv_event_get_draw_ctx(e);
+    lv_area_t a;
+    lv_obj_get_content_coords(chart, &a);
+    lv_draw_line_dsc_t d;
+    lv_draw_line_dsc_init(&d);
+    d.width = 2;
+    d.dash_width = 8;
+    d.dash_gap = 6;
+    const uint8_t pcts[] = {s.warnPct, s.critPct};
+    const lv_color_t cols[] = {C_WARN, C_CRIT};
+    for (int i = 0; i < 2; i++) {
+        lv_coord_t y = a.y2 - (lv_coord_t)((int32_t)(a.y2 - a.y1) * pcts[i] / 100);
+        lv_point_t p1 = {a.x1, y}, p2 = {a.x2, y};
+        d.color = cols[i];
+        lv_draw_line(ctx, &d, &p1, &p2);
     }
 }
 
 void updateChart() {
-    uint32_t hours = RANGE_HOURS[rangeIdx];
+    const Range &rg = RANGES[rangeIdx];
+    uint32_t span = rg.pastH + rg.futureH;
     time_t now = time(nullptr);
-    time_t from = now - (time_t)hours * 3600;
-    // Zeitachse in CHART_POINTS Abschnitte teilen, je Abschnitt Mittelwert
+    time_t from = now - (time_t)rg.pastH * 3600;
+    // Zeitachse in Abschnitte teilen, je Abschnitt Mittelwert
     static float sum[CHART_POINTS];
     static uint16_t cnt[CHART_POINTS];
     memset(sum, 0, sizeof(sum));
     memset(cnt, 0, sizeof(cnt));
-    int buckets = min<int>(CHART_POINTS, hours);
+    int buckets = min<int>(CHART_POINTS, span);
+    auto bucketOf = [&](time_t t) {
+        return constrain((int)((int64_t)(t - from) * buckets / ((time_t)span * 3600)), 0, buckets - 1);
+    };
     float minL = 1e9, maxL = -1;
     for (size_t i = 0; i < storage::historyCount(); i++) {
         const Sample &s = storage::historyAt(i);
         if (s.t < from || s.t > now) continue;
-        int b = (int)((int64_t)(s.t - from) * buckets / ((time_t)hours * 3600));
-        b = constrain(b, 0, buckets - 1);
+        int b = bucketOf(s.t);
         sum[b] += s.pct;
         cnt[b]++;
         minL = min(minL, s.liters);
@@ -325,36 +451,53 @@ void updateChart() {
     for (int b = 0; b < buckets; b++) {
         chartData[b] = cnt[b] ? (lv_coord_t)(sum[b] / cnt[b] + 0.5f) : LV_CHART_POINT_NONE;
         if (cnt[b]) n++;
+        chartFc[b] = LV_CHART_POINT_NONE;
+    }
+    // Prognose ab "jetzt" als zweite Linie
+    if (rg.futureH && forecast::current().valid) {
+        for (int b = bucketOf(now); b < buckets; b++) {
+            float days = ((float)b * span / buckets - rg.pastH) / 24.0f;
+            float p = forecast::projectedPct(max(0, (int)lroundf(days)));
+            if (p >= 0) chartFc[b] = (lv_coord_t)(p + 0.5f);
+        }
     }
     lv_chart_set_point_count(chart, buckets);
+    lv_chart_set_axis_tick(chart, LV_CHART_AXIS_PRIMARY_X, 6, 3, rg.ticks, 2, true, 30);
+    lv_chart_set_div_line_count(chart, 5, rg.ticks);
     lv_chart_set_ext_y_array(chart, ser, chartData);
+    lv_chart_set_ext_y_array(chart, serFc, chartFc);
     lv_chart_refresh(chart);
 
-    if (n == 0) {
-        lv_label_set_text(lblChartInfo, "Noch keine Messwerte in diesem Zeitraum. Es wird zu jeder vollen Stunde protokolliert.");
+    String t;
+    if (rangeIdx == RANGE_FORECAST) {
+        String fl = forecastLine();
+        t = fl.length() ? "Prognose (" + String(forecast::sourceText()) + "): " + fl
+                        : String("Prognose: noch zu wenig Verlaufsdaten (mind. 7 Tage)");
+    } else if (n == 0) {
+        t = "Noch keine Messwerte in diesem Zeitraum. Es wird stündlich zur vollen Stunde protokolliert.";
     } else {
-        String t = "Verbrauch im Zeitraum: " + fmtNum(storage::consumptionLiters(hours), 1) + " l   ·   Min " +
-                   fmtNum(minL, 0) + " l   ·   Max " + fmtNum(maxL, 0) + " l";
-        lv_label_set_text(lblChartInfo, t.c_str());
+        t = "Verbrauch im Zeitraum: " + fmtNum(storage::consumptionLiters(rg.pastH), 1) + " l   ·   Min " +
+            fmtNum(minL, 0) + " l   ·   Max " + fmtNum(maxL, 0) + " l";
     }
+    setText(lblChartInfo, t);
 }
 
 void rangeEvent(lv_event_t *e) {
     rangeIdx = lv_btnmatrix_get_selected_btn(lv_event_get_target(e));
-    if (rangeIdx < 0 || rangeIdx > 3) rangeIdx = 1;
+    if (rangeIdx < 0 || rangeIdx > RANGE_FORECAST) rangeIdx = 1;
     updateChart();
 }
 
 void buildHistory(lv_obj_t *tab) {
     lv_obj_clear_flag(tab, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_pad_all(tab, 12, 0);
-    static const char *map[] = {"24 h", "7 Tage", "30 Tage", "90 Tage", ""};
+    static const char *map[] = {"24 h", "7 Tage", "30 Tage", "90 Tage", "Prognose", ""};
     rangeBtns = lv_btnmatrix_create(tab);
     lv_btnmatrix_set_map(rangeBtns, map);
     lv_btnmatrix_set_btn_ctrl_all(rangeBtns, LV_BTNMATRIX_CTRL_CHECKABLE);
     lv_btnmatrix_set_one_checked(rangeBtns, true);
     lv_btnmatrix_set_btn_ctrl(rangeBtns, rangeIdx, LV_BTNMATRIX_CTRL_CHECKED);
-    lv_obj_set_size(rangeBtns, 520, 56);
+    lv_obj_set_size(rangeBtns, 660, 56);
     lv_obj_set_style_pad_all(rangeBtns, 4, 0);
     lv_obj_set_style_pad_gap(rangeBtns, 6, 0);
     lv_obj_set_style_text_font(rangeBtns, &font_de_20, 0);
@@ -362,12 +505,12 @@ void buildHistory(lv_obj_t *tab) {
     lv_obj_add_event_cb(rangeBtns, rangeEvent, LV_EVENT_VALUE_CHANGED, nullptr);
 
     chart = lv_chart_create(tab);
-    lv_obj_set_size(chart, 700, 230);
+    lv_obj_set_size(chart, 690, 230);
     lv_obj_align(chart, LV_ALIGN_TOP_RIGHT, -10, 62);
     lv_chart_set_type(chart, LV_CHART_TYPE_LINE);
     lv_chart_set_range(chart, LV_CHART_AXIS_PRIMARY_Y, 0, 100);
     lv_chart_set_div_line_count(chart, 5, 5);
-    lv_chart_set_axis_tick(chart, LV_CHART_AXIS_PRIMARY_Y, 6, 3, 5, 2, true, 60);
+    lv_chart_set_axis_tick(chart, LV_CHART_AXIS_PRIMARY_Y, 6, 3, 5, 2, true, 70);
     lv_chart_set_axis_tick(chart, LV_CHART_AXIS_PRIMARY_X, 6, 3, 5, 2, true, 30);
     lv_obj_set_style_text_font(chart, &font_de_16, LV_PART_TICKS);
     lv_obj_set_style_size(chart, 0, LV_PART_INDICATOR);  // keine Punkte, nur Linie
@@ -375,7 +518,9 @@ void buildHistory(lv_obj_t *tab) {
     lv_obj_set_style_bg_color(chart, C_CARD, 0);
     lv_obj_set_style_border_width(chart, 0, 0);
     lv_obj_add_event_cb(chart, chartDrawEvent, LV_EVENT_DRAW_PART_BEGIN, nullptr);
+    lv_obj_add_event_cb(chart, chartThresholdEvent, LV_EVENT_DRAW_POST_END, nullptr);
     ser = lv_chart_add_series(chart, C_OIL, LV_CHART_AXIS_PRIMARY_Y);
+    serFc = lv_chart_add_series(chart, lv_color_hex(0x6fa8dc), LV_CHART_AXIS_PRIMARY_Y);  // Prognose
 
     lblChartInfo = label(tab, &font_de_20, C_MUTED, "");
     lv_obj_set_width(lblChartInfo, 740);
@@ -384,15 +529,38 @@ void buildHistory(lv_obj_t *tab) {
 }
 
 // ---------- Einstellungen ----------
-void loadSettingsFields() {
+void updateSliderLabels();
+
+// Füllt die Felder einer Karte aus den gespeicherten Einstellungen
+void loadTankFields() {
     Settings &s = settings::get();
+    loadingFields = true;
     lv_textarea_set_text(taTank, String((int)s.capacityL).c_str());
     lv_textarea_set_text(taFull, String((int)s.distFullMm).c_str());
     lv_textarea_set_text(taEmpty, String((int)s.distEmptyMm).c_str());
+    loadingFields = false;
+}
+
+void loadDisplayFields() {
+    Settings &s = settings::get();
     if (s.blinkInIdle) lv_obj_add_state(swBlink, LV_STATE_CHECKED); else lv_obj_clear_state(swBlink, LV_STATE_CHECKED);
     lv_slider_set_value(slWarn, s.warnPct, LV_ANIM_OFF);
     lv_slider_set_value(slCrit, s.critPct, LV_ANIM_OFF);
     lv_slider_set_value(slIdle, s.idleTimeoutS / 10, LV_ANIM_OFF);
+    if (s.chartLiters) lv_obj_add_state(swChartLiters, LV_STATE_CHECKED); else lv_obj_clear_state(swChartLiters, LV_STATE_CHECKED);
+    if (s.chartThresholds) lv_obj_add_state(swChartThresh, LV_STATE_CHECKED); else lv_obj_clear_state(swChartThresh, LV_STATE_CHECKED);
+    loadingFields = true;
+    lv_textarea_set_text(taPlz, s.plz);
+    loadingFields = false;
+    updateSliderLabels();
+}
+
+// Lädt alle Karten, die keine ungespeicherten Änderungen haben. So überschreibt "Speichern"
+// am Display keine Kalibrierung, die inzwischen über die Webseite geändert wurde.
+void syncSettingsFields() {
+    if (!(dirty & DIRTY_TANK)) loadTankFields();
+    if (!(dirty & DIRTY_DISPLAY)) loadDisplayFields();
+    shownRevision = settings::revision();
 }
 
 void updateSliderLabels() {
@@ -413,14 +581,24 @@ void toast(const char *text) {
 }
 
 void saveSettings(lv_event_t *) {
+    kbHide();
     Settings c = settings::get();
     c.capacityL = atoi(lv_textarea_get_text(taTank));
     c.distFullMm = atoi(lv_textarea_get_text(taFull));
     c.distEmptyMm = atoi(lv_textarea_get_text(taEmpty));
     if (!settings::tankValid(c)) {
-        toast(LV_SYMBOL_WARNING "  Ungültig: \"leer\" muss mind. 50 mm größer als \"voll\" sein");
+        toast(LV_SYMBOL_WARNING "  Ungültig: \"leer\" mind. 50 mm größer als \"voll\", Tank 1–100.000 l");
         return;
     }
+    const char *plz = lv_textarea_get_text(taPlz);
+    if (strlen(plz) != 0 && strlen(plz) != 5) {
+        toast(LV_SYMBOL_WARNING "  Postleitzahl: 5 Ziffern oder leer (nur Monatsprofil)");
+        return;
+    }
+    bool plzChanged = strcmp(plz, c.plz) != 0;
+    strlcpy(c.plz, plz, sizeof(c.plz));
+    c.chartLiters = lv_obj_has_state(swChartLiters, LV_STATE_CHECKED);
+    c.chartThresholds = lv_obj_has_state(swChartThresh, LV_STATE_CHECKED);
     c.blinkInIdle = lv_obj_has_state(swBlink, LV_STATE_CHECKED);
     c.warnPct = lv_slider_get_value(slWarn);
     c.critPct = min<int>(lv_slider_get_value(slCrit), c.warnPct);
@@ -428,10 +606,21 @@ void saveSettings(lv_event_t *) {
     settings::get() = c;
     settings::save();
     level::measureNow();
-    loadSettingsFields();
-    updateSliderLabels();
+    if (plzChanged) forecast::locationChanged();
+    else forecast::requestRecalc();
+    clearDirty();
+    syncSettingsFields();
+    updateChart();
     toast(storage::sdOk() ? LV_SYMBOL_OK "  Gespeichert" : LV_SYMBOL_OK "  Gespeichert (ohne SD-Karte nur intern)");
 }
+
+void discardSettings(lv_event_t *) {
+    kbHide();
+    clearDirty();
+    syncSettingsFields();
+}
+
+void switchEvent(lv_event_t *) { markDirty(DIRTY_DISPLAY); }
 
 void sliderEvent(lv_event_t *e) {
     if (lv_event_get_target(e) == slWarn && lv_slider_get_value(slCrit) > lv_slider_get_value(slWarn))
@@ -439,16 +628,28 @@ void sliderEvent(lv_event_t *e) {
     if (lv_event_get_target(e) == slCrit && lv_slider_get_value(slCrit) > lv_slider_get_value(slWarn))
         lv_slider_set_value(slWarn, lv_slider_get_value(slCrit), LV_ANIM_OFF);
     updateSliderLabels();
+    markDirty(DIRTY_DISPLAY);
+}
+
+// "Jetzt = VOLL/LEER" speichert sofort und aktualisiert nur das betroffene Feld;
+// andere, noch nicht gespeicherte Eingaben bleiben erhalten.
+void calibrated(bool ok, lv_obj_t *field, float value, const char *okText) {
+    toast(ok ? okText : LV_SYMBOL_WARNING "  Nicht möglich (Sensorfehler oder unplausibel)");
+    if (!ok) return;
+    loadingFields = true;
+    lv_textarea_set_text(field, String((int)value).c_str());
+    loadingFields = false;
+    shownRevision = settings::revision();
 }
 
 void calFull(lv_event_t *) {
-    toast(level::calibrateFullNow() ? LV_SYMBOL_OK "  Aktueller Abstand = VOLL" : LV_SYMBOL_WARNING "  Nicht möglich (Sensorfehler oder unplausibel)");
-    loadSettingsFields();
+    bool ok = level::calibrateFullNow();
+    calibrated(ok, taFull, settings::get().distFullMm, LV_SYMBOL_OK "  Aktueller Abstand = VOLL");
 }
 
 void calEmpty(lv_event_t *) {
-    toast(level::calibrateEmptyNow() ? LV_SYMBOL_OK "  Aktueller Abstand = LEER" : LV_SYMBOL_WARNING "  Nicht möglich (Sensorfehler oder unplausibel)");
-    loadSettingsFields();
+    bool ok = level::calibrateEmptyNow();
+    calibrated(ok, taEmpty, settings::get().distEmptyMm, LV_SYMBOL_OK "  Aktueller Abstand = LEER");
 }
 
 void blinkTestCb(lv_event_t *) { power::blinkTest(10000); }
@@ -468,7 +669,9 @@ lv_obj_t *switchRow(lv_obj_t *parent, const char *text) {
     lv_obj_t *l = label(r, &font_de_20, C_TEXT, text);
     lv_obj_set_flex_grow(l, 1);
     lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
-    return lv_switch_create(r);
+    lv_obj_t *sw = lv_switch_create(r);
+    lv_obj_add_event_cb(sw, switchEvent, LV_EVENT_VALUE_CHANGED, nullptr);
+    return sw;
 }
 
 void rebuildWifiList();
@@ -516,9 +719,14 @@ void buildSettings(lv_obj_t *tab) {
     button(r, "Blinktest (10 s)", blinkTestCb);
     button(r, "Ruhemodus jetzt", sleepCb);
 
-    lv_obj_t *saveRow = row(tab);
-    lv_obj_set_flex_align(saveRow, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    button(saveRow, LV_SYMBOL_SAVE "  Speichern", saveSettings, lv_color_hex(0x2d6a3e));
+    c = card(tab, "Verlauf & Prognose");
+    swChartLiters = switchRow(c, "Diagramm in Litern statt Prozent");
+    swChartThresh = switchRow(c, "Warn- und kritische Schwelle im Diagramm zeigen");
+    taPlz = labeledField(c, "Postleitzahl für Wetterdaten", true);
+    lblForecast = label(c, &font_de_16, C_MUTED, "");
+    lv_obj_set_width(lblForecast, lv_pct(100));
+    lv_label_set_long_mode(lblForecast, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_line_space(lblForecast, 4, 0);
 
     c = card(tab, "WLAN");
     wifiList = lv_obj_create(c);
@@ -533,8 +741,29 @@ void buildSettings(lv_obj_t *tab) {
     lblSysInfo = label(c, &font_de_20, C_MUTED, "");
     lv_obj_set_style_text_line_space(lblSysInfo, 6, 0);
 
-    loadSettingsFields();
-    updateSliderLabels();
+    // Speichern-Leiste: schwebt am unteren Rand des Reiters (scrollt nicht mit) und
+    // erscheint nur, solange es ungespeicherte Änderungen gibt.
+    saveBar = lv_obj_create(tab);
+    lv_obj_remove_style_all(saveBar);
+    lv_obj_add_flag(saveBar, LV_OBJ_FLAG_FLOATING);
+    lv_obj_add_flag(saveBar, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_size(saveBar, LCD_H_RES, SAVE_BAR_H);
+    lv_obj_set_style_bg_color(saveBar, lv_color_hex(0x26304a), 0);
+    lv_obj_set_style_bg_opa(saveBar, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_side(saveBar, LV_BORDER_SIDE_TOP, 0);
+    lv_obj_set_style_border_width(saveBar, 2, 0);
+    lv_obj_set_style_border_color(saveBar, C_WARN, 0);
+    lv_obj_set_style_pad_hor(saveBar, 16, 0);
+    lv_obj_set_flex_flow(saveBar, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(saveBar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(saveBar, 12, 0);
+    lv_obj_t *hint = label(saveBar, &font_de_20, C_WARN, LV_SYMBOL_EDIT "  Ungespeicherte Änderungen");
+    lv_obj_set_flex_grow(hint, 1);
+    button(saveBar, "Verwerfen", discardSettings);
+    button(saveBar, LV_SYMBOL_SAVE "  Speichern", saveSettings, lv_color_hex(0x2d6a3e));
+
+    setSettingsPad(settingsBottomPad());
+    syncSettingsFields();
 }
 
 void updateSysInfo() {
@@ -548,7 +777,8 @@ void updateSysInfo() {
     t += "SD-Karte: " + (storage::sdOk() ? fmtNum(storage::sdFreeBytes() / 1048576.0, 0) + " MB frei" : String("nicht gefunden")) + "\n";
     t += "Verlaufswerte: " + String((unsigned)storage::historyCount()) + "  ·  Laufzeit " + up + "\n";
     t += "Freier Speicher: " + String(ESP.getFreeHeap() / 1024) + " kB intern, " + String(ESP.getFreePsram() / 1024) + " kB PSRAM";
-    lv_label_set_text(lblSysInfo, t.c_str());
+    setText(lblSysInfo, t);
+    setText(lblForecast, forecast::statusText() + "\nOhne PLZ oder Internet rechnet die Prognose mit einem Monatsprofil.");
 }
 
 // ---------- WLAN-Dialog ----------
@@ -557,6 +787,8 @@ void closeWifiModal(lv_event_t * = nullptr) {
     kbHide();
     lv_obj_del(wifiModal);
     wifiModal = nullptr;
+    scanRetryAt = 0;
+    net::setPaused(false);
 }
 
 void scanItemCb(lv_event_t *e) {
@@ -567,9 +799,14 @@ void scanItemCb(lv_event_t *e) {
 }
 
 void scanCb(lv_event_t * = nullptr) {
-    net::startScan();
-    lv_label_set_text(lblScan, "Suche…");
     lv_obj_clean(scanList);
+    if (net::startScan()) {
+        lv_label_set_text(lblScan, "Suche…");
+        scanRetryAt = 0;
+    } else {  // WLAN-Modul noch beschäftigt: gleich noch einmal
+        lv_label_set_text(lblScan, "Suche wird vorbereitet…");
+        scanRetryAt = millis() + 2000;
+    }
 }
 
 void connectCb(lv_event_t *) {
@@ -587,6 +824,7 @@ void connectCb(lv_event_t *) {
 
 void openWifiModal(lv_event_t *) {
     if (wifiModal) return;
+    net::setPaused(true);  // keine Verbindungsversuche, solange der Dialog offen ist
     wifiModal = lv_obj_create(lv_layer_top());
     lv_obj_set_size(wifiModal, 800, 480);
     lv_obj_set_style_bg_color(wifiModal, C_BG, 0);
@@ -625,7 +863,16 @@ void openWifiModal(lv_event_t *) {
 
 void updateWifiScan() {
     if (!wifiModal) return;
+    if (scanRetryAt) {
+        if ((int32_t)(millis() - scanRetryAt) >= 0) scanCb();
+        return;
+    }
     int n = net::scanResult();
+    if (n == -2 && lv_obj_get_child_cnt(scanList) == 0) {  // Scan fehlgeschlagen: neu versuchen
+        lv_label_set_text(lblScan, "Suche fehlgeschlagen, neuer Versuch…");
+        scanRetryAt = millis() + 2000;
+        return;
+    }
     if (n < 0 || lv_obj_get_child_cnt(scanList) > 0) return;
     lv_label_set_text_fmt(lblScan, "%d Netze gefunden", n);
     for (int i = 0; i < n && i < 20; i++) {
@@ -652,11 +899,10 @@ void buildIdle() {
 void updateIdle() {
     const Reading &r = level::current();
     LevelState st = level::state();
-    lv_label_set_text(idlePct, r.valid ? (fmtNum(r.pct, 0) + " %").c_str() : "-- %");
-    lv_obj_set_style_text_color(idlePct, stateColor(st), 0);
-    String s = String(LV_SYMBOL_WARNING "  ") + level::stateText(st);
-    lv_label_set_text(idleState, s.c_str());
-    lv_obj_set_style_text_color(idleState, stateColor(st), 0);
+    setText(idlePct, r.valid ? fmtNum(r.pct, 0) + " %" : String("-- %"));
+    setTextColor(idlePct, stateColor(st));
+    setText(idleState, stateLine(st));
+    setTextColor(idleState, stateColor(st));
     lv_obj_align(idlePct, LV_ALIGN_CENTER, 0, -60);
     lv_obj_align(idleState, LV_ALIGN_CENTER, 0, 60);
 }
@@ -670,29 +916,34 @@ void updateStatusBar() {
         char buf[40];
         snprintf(buf, sizeof(buf), "%s %02d.%02d.%04d  %02d:%02d", days[tm.tm_wday], tm.tm_mday, tm.tm_mon + 1,
                  tm.tm_year + 1900, tm.tm_hour, tm.tm_min);
-        lv_label_set_text(lblClock, buf);
-        lv_label_set_text(idleClock, buf);
+        setText(lblClock, buf);
+        setText(idleClock, buf);
     } else {
-        lv_label_set_text(lblClock, "Uhrzeit wird gesucht…");
+        setText(lblClock, "Uhrzeit wird gesucht…");
     }
     if (net::connected()) {
-        lv_label_set_text_fmt(lblWifi, LV_SYMBOL_WIFI " %s", net::ssid().c_str());
+        setText(lblWifi, String(LV_SYMBOL_WIFI " ") + net::ssid());
         int q = net::rssi();
-        lv_obj_set_style_text_color(lblWifi, q > -67 ? C_OK : q > -80 ? C_WARN : C_CRIT, 0);
+        setTextColor(lblWifi, q > -67 ? C_OK : q > -80 ? C_WARN : C_CRIT);
     } else {
-        lv_label_set_text(lblWifi, LV_SYMBOL_WIFI " offline");
-        lv_obj_set_style_text_color(lblWifi, C_MUTED, 0);
+        setText(lblWifi, LV_SYMBOL_WIFI " offline");
+        setTextColor(lblWifi, C_MUTED);
     }
-    lv_obj_set_style_text_color(lblSd, storage::sdOk() ? C_OK : C_CRIT, 0);
+    setTextColor(lblSd, storage::sdOk() ? C_OK : C_CRIT);
     LevelState st = level::state();
-    lv_obj_set_style_text_color(lblSensor, st == LevelState::SensorError ? C_CRIT : st == LevelState::Unknown ? C_MUTED : C_OK, 0);
+    setTextColor(lblSensor, st == LevelState::SensorError ? C_CRIT : st == LevelState::Unknown ? C_MUTED : C_OK);
     lv_obj_align_to(lblSd, lblWifi, LV_ALIGN_OUT_LEFT_MID, -18, 0);
     lv_obj_align_to(lblSensor, lblSd, LV_ALIGN_OUT_LEFT_MID, -18, 0);
 }
 
 void tabChanged(lv_event_t *e) {
     kbHide();
-    if (lv_tabview_get_tab_act(lv_event_get_target(e)) == 1) updateChart();
+    uint16_t tab = lv_tabview_get_tab_act(lv_event_get_target(e));
+    if (tab == 1) updateChart();
+    if (tab == TAB_SETTINGS) {
+        syncSettingsFields();
+        updateSysInfo();
+    }
 }
 }  // namespace
 
@@ -703,7 +954,7 @@ void begin() {
     lv_obj_clear_flag(scrMain, LV_OBJ_FLAG_SCROLLABLE);
     buildStatusBar(scrMain);
 
-    lv_obj_t *tv = lv_tabview_create(scrMain, LV_DIR_BOTTOM, TAB_H);
+    lv_obj_t *tv = tabview = lv_tabview_create(scrMain, LV_DIR_BOTTOM, TAB_H);
     lv_obj_set_size(tv, LCD_H_RES, LCD_V_RES - STATUS_H);
     lv_obj_align(tv, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_obj_set_style_bg_color(tv, C_BG, 0);
@@ -740,7 +991,11 @@ void loop() {
     }
     updateOverview();
     updateWifiScan();
-    if (now - lastInfo > 2000) { lastInfo = now; updateSysInfo(); }
+    if (lv_tabview_get_tab_act(tabview) == TAB_SETTINGS) {
+        // Änderung über die Webseite: nicht bearbeitete Felder nachladen
+        if (settings::revision() != shownRevision) syncSettingsFields();
+        if (now - lastInfo > 2000) { lastInfo = now; updateSysInfo(); }
+    }
     if (now - lastChart > 60000) { lastChart = now; updateChart(); }
 }
 

@@ -5,7 +5,8 @@
 //  - Tippen auf das Display weckt es (der erste Tipp löst nichts aus).
 //  - Nach der eingestellten Zeit ohne Berührung geht die Beleuchtung aus.
 //  - Ist der Füllstand niedrig, blinkt das Display im Ruhemodus statt der LED:
-//    langsam unter der Warnschwelle, schnell unter der kritischen Schwelle.
+//    langsam unter der Warnschwelle, schnell unter der kritischen Schwelle,
+//    Doppelblitz bei Sensorfehler.
 namespace power {
 enum class Mode { Active, Idle };
 

@@ -10,20 +10,33 @@ uint32_t lastActivity = 0;
 bool swallowing = false;      // Finger liegt noch vom Aufwecken auf
 uint32_t lastToggle = 0;
 bool blinkOn = false;
+uint8_t step = 0;             // Position im Blinkmuster
+const uint16_t *activePattern = nullptr;
 uint32_t testUntil = 0;
 LevelState testState = LevelState::Critical;
 
-// Umschaltzeiten. V6-LED: 100 ms (kritisch) bzw. 500 ms (Warnung).
-// Für ein großes, helles Display ist 100 ms (5 Hz) unangenehm, daher 250 ms.
-constexpr uint32_t BLINK_CRIT_MS = 250;
-constexpr uint32_t BLINK_WARN_MS = 500;
+// Blinkmuster: abwechselnd Dauer "an", Dauer "aus" in ms, 0 beendet das Muster.
+// V6-LED: 100 ms (kritisch) bzw. 500 ms (Warnung). Für ein großes, helles Display ist
+// 100 ms (5 Hz) unangenehm, daher 250 ms. Sensorfehler: Doppelblitz alle 2 s.
+constexpr uint16_t BLINK_CRIT[] = {250, 250, 0};
+constexpr uint16_t BLINK_WARN[] = {500, 500, 0};
+constexpr uint16_t BLINK_SENSOR[] = {150, 150, 150, 1550, 0};
+
+const uint16_t *patternFor(LevelState st) {
+    switch (st) {
+        case LevelState::Critical: return BLINK_CRIT;
+        case LevelState::Warn: return BLINK_WARN;
+        case LevelState::SensorError: return BLINK_SENSOR;
+        default: return nullptr;
+    }
+}
 
 void enterIdle() {
     m = power::Mode::Idle;
     ui::showIdle(true);
     blinkOn = false;
+    activePattern = nullptr;  // Blinkmuster beginnt von vorn
     ch422g::setBacklight(false);
-    lastToggle = millis();
 }
 }  // namespace
 
@@ -74,19 +87,20 @@ void loop() {
         return;
     }
     LevelState st = testing ? testState : level::state();
-    uint32_t period = 0;
-    if (s.blinkInIdle || testing) {
-        if (st == LevelState::Critical) period = BLINK_CRIT_MS;
-        else if (st == LevelState::Warn) period = BLINK_WARN_MS;
-    }
-    if (period == 0) {
-        if (blinkOn) { blinkOn = false; ch422g::setBacklight(false); }
-        return;
-    }
-    if (now - lastToggle >= period) {
+    const uint16_t *pattern = (s.blinkInIdle || testing) ? patternFor(st) : nullptr;
+    if (pattern != activePattern) {  // Zustand hat sich geändert: Muster von vorn, dunkel beginnen
+        activePattern = pattern;
+        step = 1;
         lastToggle = now;
-        blinkOn = !blinkOn;
-        ch422g::setBacklight(blinkOn);
+        if (blinkOn) { blinkOn = false; ch422g::setBacklight(false); }
     }
+    if (!pattern) return;
+    // gerader Index = Phase "an", ungerader = Phase "aus"; begonnen wird mit der ersten Pause
+    if (now - lastToggle < pattern[step]) return;
+    lastToggle = now;
+    step++;
+    if (pattern[step] == 0) step = 0;
+    blinkOn = (step % 2) == 0;
+    ch422g::setBacklight(blinkOn);
 }
 }  // namespace power

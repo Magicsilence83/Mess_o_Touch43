@@ -1,0 +1,52 @@
+# Baut die Firmware bei jedem Push und Pull Request.
+# Ergebnis (Reiter "Actions" -> Lauf -> "Artifacts"):
+#   mess-o-touch43-factory.bin  komplettes Abbild, mit esptool an Adresse 0x0 flashen
+#   firmware.bin                nur die Anwendung (für ein Update eines bereits geflashten Geräts)
+name: Firmware bauen
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: PlatformIO-Pakete zwischenspeichern
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+
+      - name: PlatformIO und esptool installieren
+        run: pip install platformio esptool
+
+      - name: Firmware bauen
+        run: pio run -e waveshare_s3_lcd43
+
+      - name: Komplettabbild erzeugen
+        run: |
+          B=.pio/build/waveshare_s3_lcd43
+          BOOT_APP0=$(find ~/.platformio/packages -name boot_app0.bin | head -n 1)
+          esptool.py --chip esp32s3 merge_bin -o mess-o-touch43-factory.bin \
+            --flash_mode qio --flash_freq 80m --flash_size 8MB \
+            0x0 $B/bootloader.bin 0x8000 $B/partitions.bin 0xe000 "$BOOT_APP0" 0x10000 $B/firmware.bin
+          cp $B/firmware.bin firmware.bin
+          ls -l mess-o-touch43-factory.bin firmware.bin
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mess-o-touch43-firmware
+          path: |
+            mess-o-touch43-factory.bin
+            firmware.bin

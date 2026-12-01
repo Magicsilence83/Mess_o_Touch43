@@ -16,14 +16,14 @@ int tryIndex = 0;
 uint32_t lastAttempt = 0;
 bool wasConnected = false;
 bool mdnsStarted = false;
+bool paused = false;  // WLAN-Dialog offen: keine Verbindungsversuche, damit der Scan klappt
 constexpr uint32_t ATTEMPT_MS = 12000;
-// Europa/Berlin inkl. Sommerzeit (wie V6)
-constexpr const char *TZ_EU_BERLIN = "CET-1CEST,M3.5.0,M10.5.0/3";
 
 void saveNets() {
     Preferences p;
     p.begin("wifi", false);
     p.clear();
+    p.putBool("seeded", true);  // secrets.h wurde bereits übernommen (auch wenn die Liste jetzt leer ist)
     p.putUChar("n", netCount);
     for (int i = 0; i < netCount; i++) {
         p.putString(("s" + String(i)).c_str(), nets[i].ssid);
@@ -36,14 +36,16 @@ void loadNets() {
     Preferences p;
     p.begin("wifi", true);
     netCount = min<int>(p.getUChar("n", 0), net::MAX_NETWORKS);
+    bool seeded = p.getBool("seeded", netCount > 0);
     for (int i = 0; i < netCount; i++) {
         nets[i].ssid = p.getString(("s" + String(i)).c_str(), "");
         nets[i].pass = p.getString(("p" + String(i)).c_str(), "");
     }
     p.end();
 #if __has_include("secrets.h")
-    // Netzwerke aus include/secrets.h (gleiches Format wie V6) beim ersten Start übernehmen
-    if (netCount == 0) {
+    // Netzwerke aus include/secrets.h (gleiches Format wie V6) nur beim allerersten Start übernehmen.
+    // Hat der Benutzer später alle Netze am Display gelöscht, bleibt die Liste leer.
+    if (!seeded) {
         constexpr size_t n = sizeof(WIFI_SSIDS) / sizeof(WIFI_SSIDS[0]);
         static_assert(sizeof(WIFI_SSIDS) == sizeof(WIFI_PASSWORDS), "Anzahl SSIDs und Passwörter muss gleich sein");
         for (size_t i = 0; i < n && netCount < net::MAX_NETWORKS; i++) nets[netCount++] = {WIFI_SSIDS[i], WIFI_PASSWORDS[i]};
@@ -83,7 +85,7 @@ void loop() {
         }
     }
     wasConnected = c;
-    if (c) return;
+    if (c || paused) return;
     // während eines Scans nicht neu verbinden
     if (WiFi.scanComplete() == WIFI_SCAN_RUNNING) return;
     if (millis() - lastAttempt > ATTEMPT_MS) tryNext();
@@ -122,7 +124,18 @@ void removeNetwork(int i) {
     saveNets();
 }
 
-void startScan() { WiFi.scanNetworks(true); }
+void setPaused(bool p) {
+    if (p == paused) return;
+    paused = p;
+    // Ein laufender Verbindungsversuch blockiert den Scan, daher abbrechen.
+    if (paused && WiFi.status() != WL_CONNECTED) WiFi.disconnect();
+    if (!paused) lastAttempt = millis() - ATTEMPT_MS;  // gleich wieder versuchen
+}
+
+bool startScan() {
+    WiFi.scanDelete();
+    return WiFi.scanNetworks(true) == WIFI_SCAN_RUNNING;
+}
 int scanResult() {
     int n = WiFi.scanComplete();
     return n == WIFI_SCAN_FAILED ? -2 : n;

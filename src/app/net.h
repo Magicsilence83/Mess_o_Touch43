@@ -19,9 +19,12 @@ String networkSsid(int i);
 void addNetwork(const String &ssid, const String &pass);  // ersetzt gleichnamiges
 void removeNetwork(int i);
 
+// Während der Einrichtung am Display keine Verbindungsversuche (sonst schlägt der Scan fehl)
+void setPaused(bool paused);
+
 // Asynchroner Scan für die Touch-Einrichtung
-void startScan();
-int scanResult();                  // -1 läuft, -2 nicht gestartet, sonst Anzahl
+bool startScan();                  // false = Scan konnte nicht gestartet werden
+int scanResult();                  // -1 läuft, -2 fehlgeschlagen/nicht gestartet, sonst Anzahl
 String scanSsid(int i);
 int scanRssi(int i);
 bool scanEncrypted(int i);
