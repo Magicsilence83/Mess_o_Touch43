@@ -4,6 +4,7 @@
 // Funktionsumfang wie Mess-o V5 (Messung alle 5 s, Kalibrierung, SD-Protokoll,
 // NTP, Webserver, mDNS "oeltank"), Taster und LED werden durch den Touchscreen
 // ersetzt: Tippen weckt das Display, im Ruhemodus blinkt es bei niedrigem Füllstand.
+#ifndef DISPLAY_TEST  // Env "displaytest" hat ein eigenes setup()/loop()
 #include <Arduino.h>
 #include <Wire.h>
 #include "app/forecast.h"
@@ -66,3 +67,4 @@ void loop() {
     }
     delay(5);
 }
+#endif  // DISPLAY_TEST

@@ -9,10 +9,6 @@
 #include "../board/ch422g.h"
 #include "../board/display.h"
 
-// Stub: in der Anwendung entscheidet power.cpp, ob eine Berührung weitergegeben wird
-namespace power {
-bool filterTouch(bool pressed) { return pressed; }
-}
 
 static lv_obj_t *dot;
 
